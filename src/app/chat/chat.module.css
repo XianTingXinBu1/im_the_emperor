@@ -12,6 +12,8 @@
   font-family: system-ui, sans-serif;
 }
 
+.screen[hidden] { display: none; }
+
 .header {
   display: flex;
   align-items: center;
@@ -88,11 +90,35 @@
   white-space: pre-wrap;
 }
 
+.messages li[data-role='assistant'] { justify-self: start; background: #29231d; }
+.speaker { display: block; margin-bottom: 2px; color: var(--muted); font-size: 0.75em; }
 .screen[data-large-text='true'] { --message-size: 20px; }
 
 .composer {
   padding: 10px clamp(10px, 3vw, 24px) max(12px, env(safe-area-inset-bottom));
   border-top: 1px solid #c1a77b29;
+}
+
+.feedback:not([hidden]) {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 2px 10px;
+  margin: 0 3px 7px;
+  color: var(--muted);
+  font-size: 14px;
+  line-height: 1.45;
+}
+
+.feedback span[data-error='true'] { color: #f2b59a; }
+.feedback button {
+  min-height: 36px;
+  padding: 2px 8px;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  background: transparent;
+  color: var(--paper);
+  cursor: pointer;
 }
 
 .inputBox {
@@ -129,8 +155,10 @@
 .send:disabled { background: #40362b; color: #aa9a83; }
 
 .menu {
-  width: min(340px, calc(100% - 28px));
+  width: min(380px, calc(100% - 28px));
+  max-height: calc(var(--chat-height, 100dvh) - 28px);
   padding: 18px;
+  overflow: auto;
   border: 1px solid var(--line);
   border-radius: 16px;
   background: #29231d;
@@ -141,7 +169,6 @@
 .menu::backdrop { background: #0d0b09a6; }
 .menu h2 { margin: 0 0 14px; font-size: 18px; font-weight: 600; }
 .menuActions { display: grid; gap: 8px; }
-.menu fieldset + .menuActions { margin-top: 14px; }
 .menuActions :is(a, button) {
   display: grid;
   place-items: center;
@@ -156,23 +183,8 @@
 }
 
 .menuActions :is(a, button):hover { border-color: #9c845f; background: #3a2f23; }
-.menu fieldset { margin: 0; padding: 0; border: 0; }
-.menu legend { margin-bottom: 8px; color: var(--muted); font-size: 14px; }
-.textOptions { display: grid; grid-template-columns: repeat(2, 1fr); gap: 8px; }
-.textOptions label {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  min-height: 44px;
-  padding: 7px 10px;
-  border: 1px solid var(--line);
-  border-radius: 8px;
-  cursor: pointer;
-}
-.textOptions label:has(:checked) { border-color: #9c845f; background: #3a2f23; }
-.textOptions input { margin: 0; accent-color: #d5bc94; }
 
-.screen :is(.iconButton, .transcript, .menuActions a, .menuActions button, .textOptions input):focus-visible {
+.screen :is(.iconButton, .transcript, .menuActions a, .menuActions button, .feedback button):focus-visible {
   outline: 2px solid var(--muted);
   outline-offset: 2px;
 }

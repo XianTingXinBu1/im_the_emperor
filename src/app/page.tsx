@@ -1,7 +1,5 @@
 import Link from 'next/link';
 
-const entries = ['加载', '设置', '关于'];
-
 export default function Home() {
   return (
     <main className="title-screen">
@@ -12,9 +10,9 @@ export default function Home() {
         <p className="subtitle" lang="en">im_the_emperor</p>
         <nav className="title-menu" aria-label="主菜单">
           <Link href="/chat">开始</Link>
-          {entries.map((label) => (
-            <button key={label} type="button" disabled>{label}</button>
-          ))}
+          <button type="button" disabled>加载</button>
+          <Link href="/settings">设置</Link>
+          <button type="button" disabled>关于</button>
         </nav>
       </div>
       <p className="painting-credit">范宽《溪山行旅图》</p>

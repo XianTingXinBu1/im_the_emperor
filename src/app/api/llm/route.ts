@@ -1,0 +1,71 @@
+import { maxHistoryMessages, maxMessageLength, parseLlmConfig, parseLlmConnection, type ChatMessage } from '../../../lib/llm';
+import { completeChat, listModels } from '../../../lib/llm-server';
+
+export const runtime = 'nodejs';
+
+const maxRequestBytes = 2 * 1024 * 1024;
+
+function errorResponse(error: string, status: number) {
+  return Response.json({ error }, { status });
+}
+
+function validMessage(message: unknown): message is ChatMessage {
+  if (typeof message !== 'object' || message === null) return false;
+  const { role, content } = message as Partial<ChatMessage>;
+  return (role === 'user' || role === 'assistant') && typeof content === 'string' &&
+    content.length <= maxMessageLength && Boolean(content.trim());
+}
+
+export async function POST(request: Request) {
+  if (request.headers.get('sec-fetch-site') === 'cross-site') {
+    return errorResponse('请在游戏页面内发起请求。', 403);
+  }
+  const mediaType = request.headers.get('content-type')?.split(';')[0].trim().toLowerCase();
+  if (mediaType !== 'application/json' || !request.body) {
+    return errorResponse('请求需要使用 JSON 格式。', 415);
+  }
+
+  let input;
+  try {
+    const reader = request.body.getReader();
+    const decoder = new TextDecoder();
+    let text = '';
+    let bytes = 0;
+    while (true) {
+      const { value, done } = await reader.read();
+      if (done) break;
+      bytes += value.byteLength;
+      if (bytes > maxRequestBytes) {
+        await reader.cancel();
+        return errorResponse('请求内容过长。', 413);
+      }
+      text += decoder.decode(value, { stream: true });
+    }
+    input = JSON.parse(text + decoder.decode());
+  } catch {
+    return errorResponse('请求格式无效。', 400);
+  }
+
+  try {
+    if (input?.action === 'list-models') {
+      const result = parseLlmConnection(input.config);
+      if (!result.connection) return errorResponse(result.error, 400);
+      const models = await listModels(result.connection, request.signal);
+      return Response.json({ models });
+    }
+
+    const result = parseLlmConfig(input?.config);
+    if (!result.config) return errorResponse(result.error, 400);
+
+    const messages: unknown = input?.messages;
+    if (messages !== null && (!Array.isArray(messages) || messages.length > maxHistoryMessages ||
+        messages.at(-1)?.role !== 'user' || !messages.every(validMessage))) {
+      return errorResponse('聊天消息格式无效或超出长度限制。', 400);
+    }
+
+    const reply = await completeChat(result.config, messages, request.signal);
+    return Response.json({ reply });
+  } catch (error) {
+    return errorResponse(error instanceof Error ? error.message : 'LLM 服务请求失败。', 502);
+  }
+}

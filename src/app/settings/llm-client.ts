@@ -1,0 +1,38 @@
+import type { ChatMessage, LlmConfig, LlmConnection } from '../../lib/llm';
+
+type LlmRequest = { config: LlmConfig; messages: ChatMessage[] | null }
+  | { action: 'list-models'; config: LlmConnection };
+
+async function requestLlm(payload: LlmRequest, signal: AbortSignal) {
+  let response: Response;
+  try {
+    response = await fetch('/api/llm', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(payload),
+      signal,
+    });
+  } catch {
+    throw new Error('暂时无法连接游戏服务，请重试。');
+  }
+
+  const result: { reply?: unknown; models?: unknown; error?: unknown } | null = await response.json().catch(() => null);
+  if (!response.ok || !result) {
+    throw new Error(typeof result?.error === 'string' ? result.error : '游戏服务未返回有效的响应。');
+  }
+  return result;
+}
+
+export async function requestCompletion(config: LlmConfig, messages: ChatMessage[] | null, signal: AbortSignal) {
+  const { reply } = await requestLlm({ config, messages }, signal);
+  if (typeof reply !== 'string') throw new Error('游戏服务未返回有效的回复。');
+  return reply;
+}
+
+export async function requestModels(config: LlmConnection, signal: AbortSignal) {
+  const { models } = await requestLlm({ action: 'list-models', config }, signal);
+  if (!Array.isArray(models) || !models.every((id): id is string => typeof id === 'string')) {
+    throw new Error('游戏服务未返回有效的模型列表。');
+  }
+  return models;
+}

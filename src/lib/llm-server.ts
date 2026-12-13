@@ -1,0 +1,163 @@
+import { lookup } from 'node:dns';
+import { request as httpRequest, type IncomingMessage } from 'node:http';
+import { request as httpsRequest } from 'node:https';
+import { BlockList, isIP, type LookupFunction } from 'node:net';
+import { llmFieldLimits, parseLlmConnection, type ChatMessage, type LlmConfig, type LlmConnection } from './llm';
+
+const nonPublicIpv4 = new BlockList();
+const nonPublicIpv6 = new BlockList();
+const globalIpv6 = new BlockList();
+
+for (const [address, prefix] of [
+  ['0.0.0.0', 8], ['10.0.0.0', 8], ['100.64.0.0', 10], ['127.0.0.0', 8],
+  ['169.254.0.0', 16], ['172.16.0.0', 12], ['192.0.0.0', 24], ['192.0.2.0', 24],
+  ['192.88.99.0', 24], ['192.168.0.0', 16], ['198.18.0.0', 15], ['198.51.100.0', 24],
+  ['203.0.113.0', 24], ['224.0.0.0', 3],
+] as const) {
+  nonPublicIpv4.addSubnet(address, prefix);
+}
+for (const [address, prefix] of [
+  ['2001::', 23], ['2001:db8::', 32], ['2002::', 16], ['3fff::', 20],
+] as const) {
+  nonPublicIpv6.addSubnet(address, prefix, 'ipv6');
+}
+globalIpv6.addSubnet('2000::', 3, 'ipv6');
+
+const unsupportedAddress = '该服务地址不可访问。请使用公开的 HTTPS 地址，或联系部署者开放此地址。';
+const unexpectedReply = '服务未返回有效的文本回复，请确认模型支持聊天补全。';
+const unexpectedModels = '服务未返回有效的模型列表，可以手动填写模型 ID。';
+
+type ProviderEndpoint = '/chat/completions' | '/models';
+
+class ServiceError extends Error {}
+
+function isPublicAddress(address: string) {
+  if (isIP(address) === 4) return !nonPublicIpv4.check(address);
+  return globalIpv6.check(address, 'ipv6') && !nonPublicIpv6.check(address, 'ipv6');
+}
+
+// Only the addresses returned by this lookup are used to open the socket.
+const lookupPublic: LookupFunction = (hostname, options, callback) => {
+  lookup(hostname, { all: true, family: options.family }, (error, addresses) => {
+    if (error) return callback(error, '');
+
+    const publicAddresses = addresses.filter(({ address }) => isPublicAddress(address));
+    const first = publicAddresses[0];
+    if (!first) return callback(new ServiceError(unsupportedAddress), '');
+    if (options.all) return callback(null, publicAddresses);
+    callback(null, first.address, first.family);
+  });
+};
+
+function isTrustedBaseUrl(baseUrl: string) {
+  return process.env.LLM_TRUSTED_BASE_URLS?.split(',').some((entry) => {
+    const result = parseLlmConnection({ baseUrl: entry });
+    return result.connection?.baseUrl === baseUrl;
+  });
+}
+
+function describeStatus(status: number, path: ProviderEndpoint) {
+  if (status === 401 || status === 403) return '服务拒绝访问，请检查 API Key 和模型权限。';
+  if (status === 404 || (status === 405 && path === '/models')) {
+    return path === '/models'
+      ? '找不到模型列表接口，请检查服务地址，或手动填写模型 ID。'
+      : '找不到接口或模型，请检查服务地址和模型 ID。';
+  }
+  if (status === 429) return '服务限流或额度不足，请稍后重试或检查账户额度。';
+  if (status >= 300 && status < 400) return '服务返回了重定向，请填写最终的 API 地址。';
+  if (status >= 500) return `LLM 服务暂时不可用（HTTP ${status}）。`;
+  return `LLM 服务拒绝了请求（HTTP ${status}），请检查模型和服务配置。`;
+}
+
+async function readProviderJson(response: IncomingMessage, path: ProviderEndpoint): Promise<unknown> {
+  const status = response.statusCode ?? 502;
+  if (status < 200 || status >= 300) {
+    response.destroy();
+    throw new ServiceError(describeStatus(status, path));
+  }
+
+  const chunks: Buffer[] = [];
+  let bytes = 0;
+  for await (const chunk of response) {
+    bytes += chunk.length;
+    if (bytes > 1024 * 1024) {
+      throw new ServiceError(path === '/models'
+        ? '模型列表过长，可以手动填写模型 ID。'
+        : '模型回复过长，请改用其他模型或缩短请求。');
+    }
+    chunks.push(chunk);
+  }
+
+  try {
+    return JSON.parse(Buffer.concat(chunks).toString('utf8'));
+  } catch {
+    throw new ServiceError(path === '/models' ? unexpectedModels : unexpectedReply);
+  }
+}
+
+async function requestProvider(connection: LlmConnection, path: ProviderEndpoint, signal: AbortSignal, body?: string) {
+  const endpoint = new URL(connection.baseUrl + path);
+  const trusted = isTrustedBaseUrl(connection.baseUrl);
+  const hostname = endpoint.hostname.replace(/^\[|\]$/g, '');
+  if (!trusted && (endpoint.protocol !== 'https:' || endpoint.port ||
+      (isIP(hostname) !== 0 && !isPublicAddress(hostname)))) {
+    throw new ServiceError(unsupportedAddress);
+  }
+
+  const timeout = AbortSignal.timeout(40_000);
+  const send = endpoint.protocol === 'https:' ? httpsRequest : httpRequest;
+
+  try {
+    return await new Promise<unknown>((resolve, reject) => {
+      const upstream = send(endpoint, {
+        method: body === undefined ? 'GET' : 'POST',
+        agent: false,
+        lookup: trusted ? undefined : lookupPublic,
+        signal: AbortSignal.any([signal, timeout]),
+        headers: {
+          Accept: 'application/json',
+          ...(body === undefined ? {} : {
+            'Content-Type': 'application/json',
+            'Content-Length': Buffer.byteLength(body),
+          }),
+          ...(connection.apiKey ? { Authorization: `Bearer ${connection.apiKey}` } : {}),
+        },
+      }, (response) => {
+        readProviderJson(response, path).then(resolve, reject);
+      });
+      upstream.on('error', reject);
+      upstream.end(body);
+    });
+  } catch (error) {
+    if (error instanceof ServiceError) throw error;
+    if (timeout.aborted) throw new ServiceError('等待 LLM 服务回复超时，请重试。');
+    throw new ServiceError('无法连接 LLM 服务，请检查服务地址和网络。');
+  }
+}
+
+export async function completeChat(config: LlmConfig, messages: ChatMessage[] | null, signal: AbortSignal) {
+  const body = JSON.stringify({
+    model: config.model,
+    messages: messages ?? [{ role: 'user', content: '请只回复 OK。' }],
+  });
+  const result = await requestProvider(config, '/chat/completions', signal, body) as {
+    choices?: { message?: { content?: unknown } }[];
+  } | null;
+  const reply = result?.choices?.[0]?.message?.content;
+  if (typeof reply !== 'string' || !reply.trim()) throw new ServiceError(unexpectedReply);
+  return reply;
+}
+
+export async function listModels(connection: LlmConnection, signal: AbortSignal) {
+  const result = await requestProvider(connection, '/models', signal) as { data?: unknown } | null;
+  const data = result?.data;
+  if (!Array.isArray(data)) throw new ServiceError(unexpectedModels);
+
+  const ids = new Set<string>();
+  for (const entry of data) {
+    const id = typeof entry?.id === 'string' ? entry.id.trim() : '';
+    if (id && id.length <= llmFieldLimits.model) ids.add(id);
+  }
+  if (data.length > 0 && ids.size === 0) throw new ServiceError(unexpectedModels);
+  return [...ids].sort();
+}
