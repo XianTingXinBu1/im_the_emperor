@@ -19,6 +19,11 @@ export function AppearanceSettings() {
           大字
         </label>
       </div>
+      <p className={styles.preview} data-size={size}>
+        晨钟响过三声，殿门徐徐开启。
+        <br />
+        <span>「陛下，该上朝了。」</span>
+      </p>
     </fieldset>
   );
 }

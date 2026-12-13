@@ -4,6 +4,7 @@ import Link from 'next/link';
 import { useSearchParams } from 'next/navigation';
 import { useRef } from 'react';
 import { chatHref } from '../../lib/mainline-saves';
+import { Icon } from '../ui-icon';
 import { BackLink } from '../back-link';
 import styles from './chat.module.css';
 
@@ -29,7 +30,7 @@ export function ChatPauseMenu({ saveId }: { saveId: string }) {
           cancel.current?.focus();
         }}
       >
-        <span className={styles.gear} aria-hidden="true">⚙︎</span>
+        <Icon name="settings" />
       </button>
       <dialog ref={dialog} className={styles.menu} aria-labelledby="chat-menu-title">
         <h2 id="chat-menu-title">暂停</h2>

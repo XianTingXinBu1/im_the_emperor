@@ -1,6 +1,7 @@
 import { useId, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import type { MainlineMemoryState } from '../../lib/mainline-memory';
 import { layoutRelationshipGraph, personNodeHeight, personNodeWidth } from '../../lib/relationship-graph';
+import { Icon } from '../ui-icon';
 import styles from './relationship-map.module.css';
 
 type Person = MainlineMemoryState['people'][number];
@@ -38,7 +39,7 @@ export function RelationshipMap({ memory }: { memory: MainlineMemoryState }) {
           setOpen(true);
         }}
       >
-        人物关系
+        <Icon name="people" />人物关系
       </button>
       <dialog ref={dialog} className={styles.dialog} aria-labelledby={titleId} onClose={() => setOpen(false)}>
         <header className={styles.header}>

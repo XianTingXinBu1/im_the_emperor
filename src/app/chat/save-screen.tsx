@@ -9,6 +9,7 @@ import {
   chatHref, createMainlineSave, deleteMainlineSave, listMainlineSaves, renameMainlineSave,
 } from '../../lib/mainline-saves';
 import { defaultMainlineSettings, maxNameLength, parseMainlineSettings } from '../../lib/mainline-settings';
+import { Icon } from '../ui-icon';
 import { BackLink } from '../back-link';
 import styles from './save-screen.module.css';
 
@@ -17,7 +18,7 @@ export function SaveScreen({ title, children, backHref = '/', backLabel = '返�
 }) {
   return (
     <main className={styles.screen}>
-      <header className={styles.header}>
+      <header className="chapter">
         <BackLink href={backHref} label={backLabel} />
         <h1>{title}</h1>
       </header>
@@ -83,11 +84,11 @@ export function CreateSave() {
           <legend>基本资料</legend>
           <label className={styles.field}>
             <span>国家名称</span>
-            <input name="countryName" maxLength={maxNameLength} required />
+            <input name="countryName" placeholder="例如：大唐" maxLength={maxNameLength} required />
           </label>
           <label className={styles.field}>
             <span>角色名称</span>
-            <input name="userName" maxLength={maxNameLength} required />
+            <input name="userName" placeholder="输入姓名" maxLength={maxNameLength} required />
           </label>
         </fieldset>
         <fieldset className={styles.group} aria-describedby="initial-profile-hint">
@@ -192,7 +193,7 @@ export function CreateSave() {
           </div>
         </fieldset>
         {error && <p className={styles.error} role="alert">{error}</p>}
-        <button className={styles.primary} type="submit" disabled={creating}>创建存档</button>
+        <button className={styles.primary} type="submit" disabled={creating}><Icon name="brush" />{creating ? '正在创建…' : '创建存档'}</button>
       </form>
     </SaveScreen>
   );
@@ -277,16 +278,18 @@ export function LoadSaves() {
 
   return (
     <main className={styles.archive}>
-      <header className={styles.archiveHeader}>
+      <header className="chapter">
         <BackLink href="/" label="返回主页" />
-        <div className={styles.cover}>
-          <h1 ref={title} tabIndex={-1}>加载存档</h1>
-        </div>
+        <h1 ref={title} tabIndex={-1}>加载存档</h1>
       </header>
       {listError ? <p className={styles.archiveState} role="alert">{listError}</p> : !saves ? (
         <p className={styles.archiveState} role="status">正在读取存档…</p>
       ) : saves.length === 0 ? (
-        <p className={styles.archiveState}>此浏览器中还没有存档。</p>
+        <div className={styles.archiveState}>
+          <Icon name="scroll" />
+          <p>此浏览器中还没有存档。</p>
+          <Link href="/chat" className={styles.primary}>新建存档</Link>
+        </div>
       ) : (
         <section aria-label="存档列表">
           <div className={styles.listInfo}>

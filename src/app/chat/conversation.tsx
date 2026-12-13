@@ -1,11 +1,12 @@
 'use client';
 
+import Link from 'next/link';
 import { useSearchParams, useSelectedLayoutSegment } from 'next/navigation';
 import { Fragment, useEffect, useRef, useState, type CSSProperties, type FormEvent } from 'react';
 import { maxMessageLength } from '../../lib/llm';
 import { createMainlineMemory } from '../../lib/mainline-memory';
 import { parseContextTokens } from '../../lib/mainline-protocol';
-import { loadMainlineSave, saveMainlineProgress, type MainlineSave } from '../../lib/mainline-saves';
+import { chatHref, loadMainlineSave, saveMainlineProgress, type MainlineSave } from '../../lib/mainline-saves';
 import { MainlineSession, type MainlineInput } from '../../lib/mainline-session';
 import type { MainlineMetrics } from '../../lib/mainline-stream';
 import { usePreferences } from '../settings/preferences';
@@ -360,6 +361,7 @@ function Conversation({ save, visible }: { save: MainlineSave; visible: boolean 
           {visible && (
             <>
               <ChatPauseMenu saveId={id} />
+              <strong className={styles.country}>{settings.countryName}</strong>
               <RelationshipMap memory={memory} />
             </>
           )}
@@ -374,6 +376,12 @@ function Conversation({ save, visible }: { save: MainlineSave; visible: boolean 
         aria-label="玩家输入、模型活动与正文"
         tabIndex={0}
       >
+        {transcriptEntries.length === 0 && (
+          <div className={styles.prologue}>
+            <h1>{settings.countryName} · {settings.userName}</h1>
+            <p>写下你的第一句话或行动，开启故事。</p>
+          </div>
+        )}
         <ol ref={messages} className={styles.messages}>
           {transcriptEntries.map((entry, index) => {
             const { kind, content, metrics } = entry;
@@ -410,6 +418,7 @@ function Conversation({ save, visible }: { save: MainlineSave; visible: boolean 
           <span role="status" data-error={Boolean(error)}>
             {error || (!configured && '请先在设置中配置支持工具调用的模型。')}
           </span>
+          {!configured && <Link href={chatHref(id, '/chat/settings')}>前往设置</Link>}
           {error && canRequest && session.canRetry && (
             <button type="button" onClick={() => void runMainline()}>继续本轮</button>
           )}

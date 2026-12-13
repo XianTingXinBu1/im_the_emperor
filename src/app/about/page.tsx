@@ -6,7 +6,7 @@ export const metadata = { title: '关于 · 皇帝模拟器' };
 export default function AboutPage() {
   return (
     <main className={styles.screen}>
-      <header className={styles.header}>
+      <header className="chapter">
         <BackLink href="/" label="返回主页" />
         <h1>关于</h1>
       </header>
@@ -28,12 +28,8 @@ export default function AboutPage() {
           </dd>
         </div>
         <div>
-          <dt>主页山水画</dt>
-          <dd>
-            <a href="https://commons.wikimedia.org/wiki/File:Fan_Kuan_-_Travelers_Among_Mountains_and_Streams_-_Google_Art_Project.jpg">
-              北宋范宽《溪山行旅图》 <span aria-hidden="true">↗</span>
-            </a>
-          </dd>
+          <dt>首页题字</dt>
+          <dd><a href="/ma-shan-zheng-OFL.txt">马善政楷书 · OFL 1.1 <span aria-hidden="true">↗</span></a></dd>
         </div>
         <div>
           <dt>项目仓库</dt>

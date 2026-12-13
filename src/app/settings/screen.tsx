@@ -9,15 +9,11 @@ export function SettingsScreen({ category, fromChat = false }: {
 }) {
   return (
     <main className={styles.screen}>
-      <header className={styles.header}>
-        <div className={styles.headerInner}>
-          {fromChat ? <BackToChat /> : <BackLink href="/" label="返回主页" />}
-          <h1>设置</h1>
-        </div>
+      <header className="chapter">
+        {fromChat ? <BackToChat /> : <BackLink href="/" label="返回主页" />}
+        <h1>设置</h1>
       </header>
-      <div className={styles.content}>
-        <SettingsTabs initialCategory={category} />
-      </div>
+      <SettingsTabs initialCategory={category} />
     </main>
   );
 }

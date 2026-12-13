@@ -8,8 +8,8 @@
   height: var(--chat-height, 100dvh);
   margin-inline: auto;
   border-inline: 1px solid var(--line);
-  background: #1e1a15;
-  font-family: system-ui, sans-serif;
+  background: linear-gradient(165deg, #12262d, #0a181f 60%);
+  box-shadow: 0 0 60px #02090a50;
 }
 
 .screen[hidden] { display: none; }
@@ -19,7 +19,8 @@
   align-items: center;
   justify-content: space-between;
   gap: 8px;
-  min-height: 54px;
+  min-height: 60px;
+  background: #0b191f;
   padding-inline: clamp(10px, 3vw, 24px);
   border-bottom: 1px solid #c1a77b29;
 }
@@ -88,7 +89,32 @@
 }
 
 .sendArrow { rotate: 90deg; }
-.gear { font: 24px/1 'Noto Sans Symbols 2', system-ui, sans-serif; }
+.country {
+  font: 600 1.18rem/1.4 var(--serif);
+  letter-spacing: .1em;
+  color: var(--gold);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.prologue {
+  display: grid;
+  justify-items: center;
+  padding: clamp(32px, 8vh, 90px) 24px 0;
+  text-align: center;
+  animation: var(--enter) .65s var(--ease);
+}
+.prologue::before {
+  content: '';
+  width: clamp(124px, 25vh, 230px);
+  aspect-ratio: 1;
+  border-radius: 50%;
+  border: 1px solid var(--gold);
+  background: url('/court.webp') 98% 30% / 205% auto;
+  box-shadow: 0 0 0 6px var(--ink), 0 0 0 7px var(--line), 0 0 48px #e9c3851a;
+}
+.prologue h1 { margin: 32px 0 0; font: 600 clamp(22px, 4vw, 32px)/1.5 var(--serif); color: var(--gold); overflow-wrap: anywhere; }
+.prologue p { margin: 10px 0; color: var(--muted); font-size: .9rem; }
 
 .transcript {
   min-width: 0;
@@ -102,12 +128,14 @@
 .messages {
   display: grid;
   justify-items: end;
-  gap: 12px;
+  gap: 18px;
   margin: 0;
   padding: clamp(14px, 4vw, 28px);
   list-style: none;
 }
 
+.messages:empty { padding: 0; }
+.messages > li:last-child { animation: var(--enter) .32s var(--ease); }
 .messages > li {
   font-size: var(--message-size, 16px);
   line-height: 1.6;
@@ -119,10 +147,12 @@
   max-width: min(85%, 34rem);
   padding: 9px 14px;
   border: 1px solid var(--line);
-  background: #3a2f23;
+  border-inline-end: 2px solid var(--gold);
+  background: #1d333a;
+  border-radius: 6px 0 0 6px;
 }
 
-.messages > li[data-kind='text'] { justify-self: stretch; line-height: 1.85; }
+.messages > li[data-kind='text'] { justify-self: stretch; line-height: 1.9; }
 .messages > li[data-kind='activity'] { justify-self: start; min-width: 0; width: min(100%, 32rem); }
 
 .storyFooter {
@@ -145,7 +175,9 @@
   font-variant-numeric: tabular-nums;
   white-space: nowrap;
 }
-.dialogue { color: #f5cb80; }
+.dialogue { color: var(--gold); }
+.messages > li[data-kind='text'] .speaker { display: flex; align-items: center; gap: 9px; color: var(--gold); margin-bottom: 10px; }
+.messages > li[data-kind='text'] .speaker::after { content: ''; width: 74px; height: 1px; background: linear-gradient(90deg, var(--gold), transparent); }
 .speaker { display: block; margin-bottom: 2px; color: var(--muted); font-size: 0.75em; }
 .screen[data-large-text='true'] { --message-size: 20px; }
 
@@ -179,9 +211,11 @@
   white-space: nowrap;
 }
 
-.activityToggle[data-active='true'] .activityStatus { color: #e4c692; }
+.activityToggle[data-active='true'] .activityStatus { color: var(--jade); animation: pulse 1.5s ease-in-out infinite alternate; }
+@keyframes pulse { to { opacity: .64; } }
 
 .activityChevron {
+  transition: rotate .24s;
   flex: none;
   width: 6px;
   height: 6px;
@@ -194,6 +228,7 @@
 .activityToggle[aria-expanded='true'] .activityChevron { rotate: 45deg; }
 
 .activitySteps {
+  animation: var(--enter) .24s var(--ease);
   display: grid;
   gap: 6px;
   margin: 0 0 0 6px;
@@ -216,6 +251,7 @@
 .reasoningText { white-space: pre-wrap; }
 
 .composer {
+  background: #0b191f;
   padding: 10px clamp(10px, 3vw, 24px) max(12px, env(safe-area-inset-bottom));
   border-top: 1px solid #c1a77b29;
 }
@@ -231,6 +267,7 @@
   line-height: 1.45;
 }
 
+.feedback a { color: var(--gold); text-underline-offset: 4px; }
 .feedback span[data-error='true'] { color: #f2b59a; }
 .feedback button {
   min-height: 36px;
@@ -249,11 +286,12 @@
   gap: 4px;
   padding: 3px;
   border: 1px solid var(--line);
-  border-radius: 16px;
-  background: #29231d;
+  border-radius: 10px;
+  background: var(--panel);
+  transition: border-color .24s, box-shadow .24s;
 }
 
-.inputBox:focus-within { border-color: #9c845f; }
+.inputBox:focus-within { border-color: var(--gold); box-shadow: 0 0 0 3px #e9c38512; }
 
 .inputBox textarea {
   field-sizing: content;
@@ -265,15 +303,16 @@
   resize: none;
   border: 0;
   outline: none;
+  box-shadow: none;
   background: transparent;
   color: var(--paper);
   font: 400 16px/1.4 system-ui, sans-serif;
 }
 
 .inputBox textarea::placeholder { color: var(--muted); }
-.send { background: #d5bc94; color: var(--ink); }
-.send:not(:disabled):hover { background: #e7cda4; color: var(--ink); }
-.send:disabled { background: #40362b; color: #aa9a83; }
+.send { border-radius: 6px; background: var(--lacquer); color: #fff2d6; }
+.send:not(:disabled):hover { background: var(--lacquer); filter: brightness(1.16); }
+.send:disabled { background: #263b42; color: #9caeae; }
 
 .menu {
   width: min(380px, calc(100% - 28px));
@@ -281,14 +320,13 @@
   padding: 18px;
   overflow: auto;
   border: 1px solid var(--line);
-  border-radius: 16px;
-  background: #29231d;
+  border-radius: 8px;
+  background: var(--surface);
   color: var(--paper);
   box-shadow: 0 16px 48px #0007;
 }
 
-.menu::backdrop { background: #0d0b09a6; }
-.menu h2 { margin: 0 0 14px; font-size: 18px; font-weight: 600; }
+.menu h2 { margin: 0 0 18px; font: 600 1.35rem/1.4 var(--serif); color: var(--gold); }
 .menuActions { display: grid; gap: 8px; }
 .menuActions :is(a, button) {
   display: grid;
@@ -303,7 +341,7 @@
   cursor: pointer;
 }
 
-.menuActions :is(a, button):hover { border-color: #9c845f; background: #3a2f23; }
+.menuActions :is(a, button):hover { border-color: #9c845f; background: #ffffff0c; }
 
 .storyFooter .retryButton, .feedback .retryButton {
   display: grid;
@@ -331,7 +369,7 @@
   resize: vertical;
   border: 1px solid var(--line);
   border-radius: 8px;
-  background: #1e1a15;
+  background: var(--ink);
   color: var(--paper);
   font: inherit;
 }
