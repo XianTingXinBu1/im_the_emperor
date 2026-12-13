@@ -25,7 +25,7 @@ export const mainlineTools = [
     value: { type: 'string', description: '草稿使用正文文本。变量使用序列化后的 JSON 字符串。' },
   }),
   defineTool('delete', '删除一份草稿或一个变量。', { kind, key }),
-  defineTool('show_text', '读取指定草稿当前的文本，追加到玩家可见正文。可以多次调用。', { key }),
+  defineTool('show_text', '读取指定草稿当前的文本，追加到玩家可见正文并返回正文编号。可以多次调用。', { key }),
 ];
 
 export type MainlineStoreState = {
@@ -57,7 +57,7 @@ export class MainlineStore {
     return { drafts: [...this.drafts.keys()], variables: [...this.variables.keys()] };
   }
 
-  execute(call: MainlineCall, showText: (content: string) => void, report?: (activity: MainlineToolActivity) => void) {
+  execute(call: MainlineCall, showText: (content: string) => number, report?: (activity: MainlineToolActivity) => void) {
     const { name } = call.function;
     let args: unknown;
     try {
@@ -79,7 +79,7 @@ export class MainlineStore {
     return result;
   }
 
-  private applyTool(name: string, id: string, kind: unknown, value: unknown, showText: (content: string) => void) {
+  private applyTool(name: string, id: string, kind: unknown, value: unknown, showText: (content: string) => number) {
     if (name === 'show_text') {
       const content = this.drafts.get(id);
       if (!content?.trim()) return { ok: false, error: '草稿不存在或没有可显示的正文。' };
@@ -96,8 +96,7 @@ export class MainlineStore {
           };
         }
       }
-      showText(content);
-      return { ok: true, draftId: id };
+      return { ok: true, draftId: id, textNumber: showText(content) };
     }
 
     if (kind !== 'draft' && kind !== 'variable') {

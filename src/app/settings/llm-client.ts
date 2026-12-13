@@ -2,7 +2,7 @@ import type { LlmConfig, LlmConnection } from '../../lib/llm';
 import { parseMainlineSummary, type MainlineTranscriptEntry } from '../../lib/mainline-context';
 import { isRecord, parseContextTokens, parseMainlineReply, parseReasoningText, type MainlineMessage } from '../../lib/mainline-protocol';
 import type { MainlineSettings } from '../../lib/mainline-settings';
-import { readStreamLines, type MainlineProgress } from '../../lib/mainline-stream';
+import { parseMainlineMetrics, readStreamLines, type MainlineProgress } from '../../lib/mainline-stream';
 
 type LlmRequest = { action: 'mainline'; config: LlmConfig; messages: MainlineMessage[]; settings: MainlineSettings; stream: true }
   | { action: 'summarize-mainline'; config: LlmConfig; summary?: string; entries: MainlineTranscriptEntry[] }
@@ -38,7 +38,12 @@ async function requestLlm(payload: LlmRequest, signal: AbortSignal) {
 function parseCompletion(result: unknown) {
   const reply = isRecord(result) && parseMainlineReply(result.reply);
   if (!reply || !isRecord(result)) throw new Error('游戏服务未返回有效的主线响应。');
-  return { reply, contextTokens: parseContextTokens(result.contextTokens), reasoning: parseReasoningText(result.reasoning) };
+  return {
+    reply,
+    contextTokens: parseContextTokens(result.contextTokens),
+    reasoning: parseReasoningText(result.reasoning),
+    metrics: parseMainlineMetrics(result.metrics),
+  };
 }
 
 export async function requestMainline(

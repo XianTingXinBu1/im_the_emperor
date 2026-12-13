@@ -8,7 +8,7 @@ import { parseMainlineSummary, type MainlineTranscriptEntry } from './mainline-c
 import { isRecord, parseContextTokens, parseMainlineReply, readMainlineReasoning, type MainlineMessage } from './mainline-protocol';
 import { buildMainlinePrompt, type MainlineSettings } from './mainline-settings';
 import { mainlineTools } from './mainline-tools';
-import type { MainlineProgress } from './mainline-stream';
+import { parseMainlineMetrics, type MainlineProgress } from './mainline-stream';
 
 const nonPublicIpv4 = new BlockList();
 const nonPublicIpv6 = new BlockList();
@@ -35,6 +35,7 @@ const unexpectedModels = '服务未返回有效的模型列表，可以手动填
 
 
 type ProviderEndpoint = '/chat/completions' | '/models';
+type ProviderResponse = { data: unknown; processingMs?: number };
 
 class ServiceError extends Error {}
 
@@ -118,7 +119,7 @@ async function requestProvider(
   const send = endpoint.protocol === 'https:' ? httpsRequest : httpRequest;
 
   try {
-    return await new Promise<unknown>((resolve, reject) => {
+    return await new Promise<ProviderResponse>((resolve, reject) => {
       const upstream = send(endpoint, {
         method: body === undefined ? 'GET' : 'POST',
         agent: false,
@@ -143,7 +144,10 @@ async function requestProvider(
         const read = report && contentType?.toLowerCase().startsWith('text/event-stream')
           ? readChatCompletionStream(response, report)
           : readProviderJson(response, path);
-        read.then(resolve, reject);
+        const processingHeader = response.headers['openai-processing-ms'];
+        const processingMs = typeof processingHeader === 'string' && /^\d+(?:\.\d+)?$/.test(processingHeader)
+          ? Number(processingHeader) : undefined;
+        read.then((data) => resolve({ data, processingMs }), reject);
       });
       if (report) {
         upstream.setTimeout(40_000, () => upstream.destroy(new ServiceError('等待 LLM 服务回复超时，请重试。')));
@@ -162,7 +166,8 @@ async function requestTextCompletion(
   config: LlmConfig, messages: (ChatMessage | { role: 'system'; content: string })[], signal: AbortSignal,
 ) {
   const body = JSON.stringify({ model: config.model, messages });
-  const result = await requestProvider(config, '/chat/completions', signal, body) as {
+  const response = await requestProvider(config, '/chat/completions', signal, body);
+  const result = response.data as {
     choices?: { finish_reason?: unknown; message?: { content?: unknown; refusal?: unknown } }[];
   } | null;
   return result?.choices?.[0];
@@ -212,24 +217,25 @@ async function requestMainlineCompletion(
 ) {
   const body = { model: config.model, messages: [{ role: 'system', content: prompt }, ...messages], tools: mainlineTools };
   const path = '/chat/completions';
-  let result: unknown;
+  let response: ProviderResponse;
   if (report) {
     try {
-      result = await requestProvider(config, path, signal, JSON.stringify({
+      response = await requestProvider(config, path, signal, JSON.stringify({
         ...body, stream: true, stream_options: { include_usage: true },
       }), report);
     } catch (error) {
       if (!(error instanceof ProviderStatusError) || ![400, 422, 501].includes(error.status)) throw error;
       try {
-        result = await requestProvider(config, path, signal, JSON.stringify({ ...body, stream: true }), report);
+        response = await requestProvider(config, path, signal, JSON.stringify({ ...body, stream: true }), report);
       } catch (fallbackError) {
         if (!(fallbackError instanceof ProviderStatusError) || ![400, 422, 501].includes(fallbackError.status)) throw fallbackError;
-        result = await requestProvider(config, path, signal, JSON.stringify(body));
+        response = await requestProvider(config, path, signal, JSON.stringify(body));
       }
     }
   } else {
-    result = await requestProvider(config, path, signal, JSON.stringify(body));
+    response = await requestProvider(config, path, signal, JSON.stringify(body));
   }
+  const { data: result, processingMs } = response;
   const choice = isRecord(result) && Array.isArray(result.choices) ? result.choices[0] : undefined;
   if (isRecord(choice) && choice.finish_reason === 'length') {
     throw new ServiceError('主线回复被模型长度限制截断。');
@@ -243,8 +249,15 @@ async function requestMainlineCompletion(
     throw new ServiceError('服务未返回有效的主线响应，请确认模型支持工具调用。');
   }
   const usage = isRecord(result) && isRecord(result.usage) ? result.usage : undefined;
-  const contextTokens = parseContextTokens(usage?.total_tokens) ?? parseContextTokens(usage?.prompt_tokens);
-  return { reply, contextTokens, reasoning: readMainlineReasoning(message) };
+  const promptDetails = isRecord(usage?.prompt_tokens_details) ? usage.prompt_tokens_details : undefined;
+  const metrics = parseMainlineMetrics({
+    inputTokens: usage?.prompt_tokens,
+    outputTokens: usage?.completion_tokens,
+    cachedTokens: parseContextTokens(promptDetails?.cached_tokens) ?? usage?.prompt_cache_hit_tokens,
+    processingMs: processingMs ?? (typeof usage?.total_time === 'number' ? usage.total_time * 1000 : undefined),
+  });
+  const contextTokens = parseContextTokens(usage?.total_tokens) ?? metrics?.inputTokens;
+  return { reply, contextTokens, reasoning: readMainlineReasoning(message), metrics };
 }
 
 export async function testMainline(config: LlmConfig, signal: AbortSignal) {
@@ -258,7 +271,8 @@ export async function testMainline(config: LlmConfig, signal: AbortSignal) {
 }
 
 export async function listModels(connection: LlmConnection, signal: AbortSignal) {
-  const result = await requestProvider(connection, '/models', signal) as { data?: unknown } | null;
+  const response = await requestProvider(connection, '/models', signal);
+  const result = response.data as { data?: unknown } | null;
   const data = result?.data;
   if (!Array.isArray(data)) throw new ServiceError(unexpectedModels);
 

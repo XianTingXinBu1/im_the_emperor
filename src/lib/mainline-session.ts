@@ -30,14 +30,25 @@ type Turn = {
   unpublishedDrafts: [id: string, error: string][];
 };
 
-export type MainlineSessionState = {
+type TurnState = {
   store: MainlineStoreState;
   history: MainlineMessage[][];
   summary?: string;
   summaryEnd?: number;
   usage?: ContextUsage;
-  turn?: Turn;
 };
+
+type TurnStart = {
+  input: string;
+  reference?: { textNumber: number; content: string };
+};
+
+type TurnCheckpoint = { state: TurnState; start: TurnStart; transcriptIndex: number };
+
+export type MainlineSessionState = TurnState & { turn?: Turn; beforeTurn?: TurnCheckpoint };
+
+export type MainlineInput = string | { type: 'soft-retry'; textIndex: number; requirements: string }
+  | { type: 'hard-retry' };
 
 function fitsContext(messages: MainlineMessage[]) {
   return messages.length <= maxMainlineMessages && JSON.stringify(messages).length <= maxMainlineContext;
@@ -56,31 +67,57 @@ function fittingHistoryStart(history: MainlineMessage[][], tail: MainlineMessage
 }
 
 export class MainlineSession {
-  private readonly store: MainlineStore;
+  private store: MainlineStore;
   private history: MainlineMessage[][];
   private summary?: string;
   private summaryEnd: number;
   private usage?: ContextUsage;
   private turn?: Turn;
+  private beforeTurn?: TurnCheckpoint;
 
-  constructor(minLength: number | null, state: MainlineSessionState) {
+  constructor(private readonly minLength: number | null, state: MainlineSessionState) {
     this.store = new MainlineStore(minLength, state.store);
     this.history = state.history;
     this.summary = state.summary;
     this.summaryEnd = state.summaryEnd ?? 0;
     this.usage = state.usage;
     this.turn = state.turn;
+    this.beforeTurn = state.beforeTurn;
+  }
+
+  private snapshotTurnState(): TurnState {
+    return {
+      store: this.store.snapshot(), history: this.history, summary: this.summary, summaryEnd: this.summaryEnd,
+      usage: this.usage,
+    };
   }
 
   snapshot(): MainlineSessionState {
-    return {
-      store: this.store.snapshot(), history: this.history, summary: this.summary, summaryEnd: this.summaryEnd,
-      usage: this.usage, turn: this.turn,
-    };
+    return { ...this.snapshotTurnState(), turn: this.turn, beforeTurn: this.beforeTurn };
   }
 
   get canRetry() {
     return this.turn !== undefined;
+  }
+
+  get canHardRetry() {
+    return this.beforeTurn !== undefined;
+  }
+
+  private openTurn({ input, reference }: TurnStart) {
+    const openingMessages: MainlineMessage[] = [
+      { role: 'user', content: `可用草稿 ID 和变量名称：${JSON.stringify(this.store.keys)}` },
+    ];
+    if (reference) {
+      openingMessages.push({ role: 'user', content: `待修订正文资料：${JSON.stringify(reference)}` });
+    }
+    openingMessages.push({ role: 'user', content: reference ? input : `请开始工作流，本轮用户输入：${input}。` });
+    this.turn = {
+      messages: [{ role: 'user', content: input }],
+      openingMessages,
+      toolCount: 0,
+      unpublishedDrafts: [],
+    };
   }
 
   private closeTurn() {
@@ -91,27 +128,48 @@ export class MainlineSession {
   }
 
   async run(
-    input: string | undefined,
+    input: MainlineInput | undefined,
     requests: MainlineRequests,
-    checkpoint: (published: string[]) => void,
+    checkpoint: (entries: MainlineTranscriptEntry[], replaceFrom?: number) => void,
     signal: AbortSignal,
   ): Promise<string | undefined> {
-    if (input !== undefined) {
+    if (signal.aborted) return;
+    if (typeof input === 'object' && input.type === 'hard-retry') {
+      if (!this.beforeTurn) return '当前回合没有可恢复的回合记录。';
+      const { state, start, transcriptIndex } = this.beforeTurn;
+      this.store = new MainlineStore(this.minLength, state.store);
+      this.history = state.history;
+      this.summary = state.summary;
+      this.summaryEnd = state.summaryEnd ?? 0;
+      this.usage = state.usage;
+      this.openTurn(start);
+      checkpoint([{ kind: 'player', content: start.input }], transcriptIndex);
+    } else if (input !== undefined) {
+      const transcript = requests.transcript();
+      let start: TurnStart;
+      if (typeof input === 'string') {
+        start = { input };
+      } else {
+        const target = transcript[input.textIndex];
+        if (target?.kind !== 'text') return '找不到要重试的正文。';
+        const textNumber = transcript.slice(0, input.textIndex + 1).filter(({ kind }) => kind === 'text').length;
+        const requirements = input.requirements.trim();
+        start = {
+          input: requirements
+            ? `用户说'${requirements}'，对你生成的正文"${textNumber}"不满意 要求你重新编辑正文并发布。`
+            : `用户对你生成的正文"${textNumber}"不满意 要求你重新编辑正文并发布`,
+          reference: { textNumber, content: target.content },
+        };
+      }
       this.closeTurn();
-      this.turn = {
-        messages: [{ role: 'user', content: input }],
-        openingMessages: [
-          { role: 'user', content: `可用草稿 ID 和变量名称：${JSON.stringify(this.store.keys)}` },
-          { role: 'user', content: `请开始工作流，本轮用户输入：${input}。` },
-        ],
-        toolCount: 0,
-        unpublishedDrafts: [],
-      };
-      checkpoint([]);
+      this.beforeTurn = { state: this.snapshotTurnState(), start, transcriptIndex: transcript.length };
+      this.openTurn(start);
+      checkpoint([{ kind: 'player', content: start.input }]);
     }
     const turn = this.turn;
     if (!turn) return;
 
+    let textNumber = requests.transcript().filter(({ kind }) => kind === 'text').length;
     while (!signal.aborted) {
       const current = [...turn.openingMessages, ...turn.messages.slice(1)];
       if (!fitsContext(current)) {
@@ -144,7 +202,7 @@ export class MainlineSession {
       const start = fittingHistoryStart(this.history, [...summary, ...current]);
       const messages = [...summary, ...this.history.slice(start).flat(), ...current];
       requests.onActivity?.({ type: 'thinking' });
-      const { reply, contextTokens, reasoning } = await requests.reply(messages, (updates) => {
+      const { reply, contextTokens, reasoning, metrics } = await requests.reply(messages, (updates) => {
         if (!signal.aborted) requests.onActivity?.({ type: 'progress', updates });
       });
       if (signal.aborted) return;
@@ -157,11 +215,14 @@ export class MainlineSession {
         checkpoint([]);
         return '本轮工具调用已达上限，可以发送新输入继续。';
       }
-      const published: string[] = [];
+      const published: MainlineTranscriptEntry[] = [];
       const unpublishedDrafts = new Map(turn.unpublishedDrafts);
       turn.messages.push(reply);
       for (const call of calls) {
-        const result = this.store.execute(call, (content) => published.push(content), (tool) => steps.push({ type: 'tool', tool }));
+        const result = this.store.execute(call, (content) => {
+          published.push({ kind: 'text', content, metrics });
+          return ++textNumber;
+        }, (tool) => steps.push({ type: 'tool', tool }));
         if ('draftId' in result && result.draftId !== undefined) {
           if (result.code === 'text_too_short') unpublishedDrafts.set(result.draftId, result.error);
           else if (result.ok) unpublishedDrafts.delete(result.draftId);

@@ -1,4 +1,7 @@
-export type MainlineTranscriptEntry = { kind: 'player' | 'text'; content: string };
+import type { MainlineMetrics } from './mainline-stream';
+
+type MainlineSummaryEntry = { kind: 'player' | 'text'; content: string };
+export type MainlineTranscriptEntry = MainlineSummaryEntry & { metrics?: MainlineMetrics };
 
 const maxSummarySourceLength = 24_000;
 const maxMainlineSummaryLength = 4_000;
@@ -9,18 +12,18 @@ export function parseMainlineSummary(value: unknown) {
   if (summary && JSON.stringify(summary).length <= maxMainlineSummaryLength) return summary;
 }
 
-function entryLength(entry: MainlineTranscriptEntry) {
+function entryLength(entry: MainlineSummaryEntry) {
   return entry.content.length + 32;
 }
 
-export function parseMainlineSummarySource(value: unknown): MainlineTranscriptEntry[] | undefined {
+export function parseMainlineSummarySource(value: unknown): MainlineSummaryEntry[] | undefined {
   if (!Array.isArray(value) || !value.length) return;
-  const entries: MainlineTranscriptEntry[] = [];
+  const entries: MainlineSummaryEntry[] = [];
   let length = 0;
   for (const entry of value) {
     if ((entry?.kind !== 'player' && entry?.kind !== 'text') ||
         typeof entry.content !== 'string' || !entry.content.trim()) return;
-    const source: MainlineTranscriptEntry = { kind: entry.kind, content: entry.content };
+    const source: MainlineSummaryEntry = { kind: entry.kind, content: entry.content };
     length += entryLength(source);
     if (length > maxSummarySourceLength) return;
     entries.push(source);
@@ -46,10 +49,11 @@ export async function summarizeMainlineTurns(
   let next = 0;
   while (next < transcript.length) {
     signal.throwIfAborted();
-    const batch: MainlineTranscriptEntry[] = [];
+    const batch: MainlineSummaryEntry[] = [];
     let length = 0;
     while (next < transcript.length && length + entryLength(transcript[next]) <= maxSummarySourceLength) {
-      const entry = transcript[next++];
+      const { kind, content } = transcript[next++];
+      const entry = { kind, content };
       batch.push(entry);
       length += entryLength(entry);
     }

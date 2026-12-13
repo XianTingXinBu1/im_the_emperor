@@ -26,6 +26,15 @@ body {
 
 button { font: inherit; }
 
+:is(a, button, input[type='button'], input[type='submit'], input[type='radio'], input[type='checkbox'], a *, button *) {
+  -webkit-tap-highlight-color: transparent;
+}
+
+:where(a, button, input[type='button'], input[type='submit'], input[type='radio'], input[type='checkbox']):focus-visible {
+  outline: 2px solid var(--muted);
+  outline-offset: 2px;
+}
+
 .title-screen {
   --frame-inset: clamp(17px, 2.6vw, 42px);
   position: relative;

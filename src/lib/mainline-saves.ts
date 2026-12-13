@@ -19,6 +19,13 @@ export function chatHref(id: string, path = '/chat') {
   return `${path}?save=${encodeURIComponent(id)}`;
 }
 
+function validTurnState(state: MainlineSessionState, transcriptLength: number) {
+  return Array.isArray(state?.history) && Array.isArray(state.store?.drafts) && Array.isArray(state.store?.variables) &&
+    (state.summary === undefined || Boolean(parseMainlineSummary(state.summary))) &&
+    (state.summaryEnd === undefined || (Number.isSafeInteger(state.summaryEnd) &&
+      state.summaryEnd >= 0 && state.summaryEnd <= transcriptLength));
+}
+
 function readSave(id: string): MainlineSave | undefined {
   if (!idPattern.test(id)) return;
   const stored = localStorage.getItem(prefix + id);
@@ -28,11 +35,20 @@ function readSave(id: string): MainlineSave | undefined {
     const save = JSON.parse(stored) as MainlineSave;
     const settings = parseMainlineSettings(save.settings);
     if (!settings || save.id !== id || !Number.isSafeInteger(save.revision) || !Number.isFinite(save.updatedAt) ||
-        !Array.isArray(save.transcript) || !Array.isArray(save.session.history) ||
-        (save.session.summary !== undefined && !parseMainlineSummary(save.session.summary)) ||
-        (save.session.summaryEnd !== undefined && (!Number.isSafeInteger(save.session.summaryEnd) ||
-          save.session.summaryEnd < 0 || save.session.summaryEnd > save.transcript.length)) ||
-        !Array.isArray(save.session.store.drafts) || !Array.isArray(save.session.store.variables)) return;
+        !Array.isArray(save.transcript) || !validTurnState(save.session, save.transcript.length)) return;
+
+    const beforeTurn = save.session.beforeTurn;
+    if (beforeTurn !== undefined) {
+      const lastInput = save.transcript.findLastIndex((entry) => entry?.kind === 'player');
+      const reference = beforeTurn?.start?.reference;
+      if (lastInput < 0 || beforeTurn?.transcriptIndex !== lastInput ||
+          typeof beforeTurn.start?.input !== 'string' || beforeTurn.start.input !== save.transcript[lastInput].content ||
+          !validTurnState(beforeTurn.state, lastInput) ||
+          (reference !== undefined && (!reference || !Number.isSafeInteger(reference.textNumber) ||
+            reference.textNumber < 1 || typeof reference.content !== 'string'))) {
+        delete save.session.beforeTurn;
+      }
+    }
     return { ...save, settings };
   } catch {
     return;

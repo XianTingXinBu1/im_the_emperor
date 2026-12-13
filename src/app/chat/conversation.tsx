@@ -5,7 +5,8 @@ import { useSearchParams, useSelectedLayoutSegment } from 'next/navigation';
 import { Fragment, useEffect, useRef, useState, type FormEvent } from 'react';
 import { maxMessageLength } from '../../lib/llm';
 import { loadMainlineSave, saveMainlineProgress, type MainlineSave } from '../../lib/mainline-saves';
-import { MainlineSession } from '../../lib/mainline-session';
+import { MainlineSession, type MainlineInput } from '../../lib/mainline-session';
+import type { MainlineMetrics } from '../../lib/mainline-stream';
 import { usePreferences } from '../settings/preferences';
 import { requestMainline, requestMainlineSummary } from '../settings/llm-client';
 import { ModelActivity, updateTurnActivity, type TurnActivity } from './model-activity';
@@ -88,12 +89,54 @@ function PublishedStory({ content, reveal }: { content: string; reveal: boolean 
   return <span aria-busy={visibleLength < content.length}><StoryText content={content} limit={visibleLength} /></span>;
 }
 
+const compactTokens = new Intl.NumberFormat('en', { notation: 'compact', maximumFractionDigits: 1 });
+const compactTime = new Intl.NumberFormat('en', { maximumFractionDigits: 1 });
+const shortMilliseconds = new Intl.NumberFormat('en', { maximumFractionDigits: 6 });
+const compactPercent = new Intl.NumberFormat('en', { style: 'percent', maximumFractionDigits: 1 });
+
+function formatProcessingTime(ms: number) {
+  if (ms >= 3_600_000) return `${compactTime.format(ms / 3_600_000)}H`;
+  if (ms >= 60_000) return `${compactTime.format(ms / 60_000)}M`;
+  if (ms >= 1000) return `${compactTime.format(ms / 1000)}s`;
+  return `${shortMilliseconds.format(ms)}ms`;
+}
+
+function StoryMetrics({ metrics }: { metrics?: MainlineMetrics }) {
+  const { inputTokens, outputTokens, processingMs, cachedTokens } = metrics ?? {};
+  const hasCacheRate = inputTokens !== undefined && inputTokens > 0 &&
+    cachedTokens !== undefined && cachedTokens <= inputTokens;
+  const cacheRate = hasCacheRate ? compactPercent.format(cachedTokens / inputTokens) : '—';
+  const cells = [
+    ['↑', inputTokens === undefined ? '—' : compactTokens.format(inputTokens).replace(/K$/, 'k'),
+      inputTokens === undefined ? '输入 token 未返回' : `输入 ${inputTokens} token`],
+    ['↓', outputTokens === undefined ? '—' : compactTokens.format(outputTokens).replace(/K$/, 'k'),
+      outputTokens === undefined ? '输出 token 未返回' : `输出 ${outputTokens} token`],
+    ['R', processingMs === undefined ? '—' : formatProcessingTime(processingMs),
+      processingMs === undefined ? 'API 处理耗时未返回' : `API 处理耗时 ${processingMs} ms`],
+    ['CH', cacheRate, cachedTokens === undefined ? '缓存命中 token 未返回' : hasCacheRate
+      ? `缓存命中率 ${cacheRate}（${cachedTokens} / ${inputTokens} token）`
+      : `缓存命中 ${cachedTokens} token，命中率不可用`],
+  ];
+
+  return (
+    <div className={styles.storyMetrics} role="group" aria-label={cells.map(([, , label]) => label).join('，')}>
+      {cells.map(([symbol, value, label]) => <span key={symbol} title={label} aria-hidden="true">{symbol}{value}</span>)}
+    </div>
+  );
+}
+
+type RetryTarget = { index: number; number?: number };
+
 function Conversation({ save, visible }: { save: MainlineSave; visible: boolean }) {
   const { ready, size, llm } = usePreferences();
   const { id, settings } = save;
   const configured = Boolean(llm.baseUrl && llm.model);
   const [draft, setDraft] = useState('');
   const [transcriptEntries, setTranscriptEntries] = useState(save.transcript);
+  const [revealFrom, setRevealFrom] = useState(save.transcript.length);
+  const [retryTarget, setRetryTarget] = useState<RetryTarget>();
+  const [editingRetry, setEditingRetry] = useState(false);
+  const retryDialog = useRef<HTMLDialogElement>(null);
   const transcriptState = useRef(save.transcript);
   const revision = useRef(save.revision);
   const [session] = useState(() => new MainlineSession(settings.minLength, save.session));
@@ -107,6 +150,13 @@ function Conversation({ save, visible }: { save: MainlineSave; visible: boolean 
   const input = useRef<HTMLTextAreaElement>(null);
 
   useEffect(() => () => request.current?.abort(), []);
+
+  useEffect(() => {
+    const dialog = retryDialog.current;
+    if (!retryTarget || !dialog) return;
+    if (!dialog.open) dialog.showModal();
+    if (!editingRetry) dialog.querySelector<HTMLButtonElement>('button:not(:disabled)')?.focus();
+  }, [retryTarget, editingRetry]);
 
   useEffect(() => {
     const element = screen.current;
@@ -133,14 +183,16 @@ function Conversation({ save, visible }: { save: MainlineSave; visible: boolean 
     };
   }, []);
 
-  async function runMainline(playerInput?: string) {
-    if (request.current || !configured) return;
+  async function runMainline(action?: MainlineInput) {
+    if (request.current || !ready || !configured) return;
+    const hardRetry = typeof action === 'object' && action.type === 'hard-retry';
+    if (hardRetry && !session.canHardRetry) return;
 
     const controller = new AbortController();
     request.current = controller;
     setWaiting(true);
     setError('');
-    const activityIndex = playerInput === undefined
+    const activityIndex = action === undefined || hardRetry
       ? transcriptState.current.findLastIndex((entry) => entry.kind === 'player')
       : transcriptState.current.length;
     const updateActivity = (update: (activity: TurnActivity) => TurnActivity) => {
@@ -152,13 +204,15 @@ function Conversation({ save, visible }: { save: MainlineSave; visible: boolean 
         }),
       }));
     };
-    updateActivity((activity) => ({ ...activity, phase: 'thinking', pendingReasoning: '', pendingTools: {} }));
+    updateActivity((activity) => ({
+      phase: 'thinking', steps: hardRetry ? [] : activity.steps, pendingReasoning: '', pendingTools: {},
+      publications: hardRetry ? 0 : activity.publications,
+    }));
 
-    let pendingInput = playerInput;
     let phase: TurnActivity['phase'] = 'interrupted';
     try {
       const notice = await session.run(
-        playerInput,
+        action,
         {
           context: llm,
           reply: (messages, report) => requestMainline(llm, messages, settings, controller.signal, report),
@@ -166,18 +220,17 @@ function Conversation({ save, visible }: { save: MainlineSave; visible: boolean 
           transcript: () => transcriptState.current,
           onActivity: (event) => updateActivity((activity) => updateTurnActivity(activity, event)),
         },
-        (published) => {
-          const entries: MainlineSave['transcript'] = [];
-          if (pendingInput !== undefined) {
-            entries.push({ kind: 'player', content: pendingInput });
-            pendingInput = undefined;
+        (entries, replaceFrom) => {
+          const publications = entries.filter(({ kind }) => kind === 'text').length;
+          if (publications) {
+            updateActivity((activity) => ({ ...activity, publications: activity.publications + publications }));
           }
-          for (const content of published) entries.push({ kind: 'text', content });
-          if (published.length) {
-            updateActivity((activity) => ({ ...activity, publications: activity.publications + published.length }));
+          if (replaceFrom !== undefined) {
+            setRevealFrom((previous) => Math.min(previous, replaceFrom + 1));
           }
-          if (entries.length) {
-            transcriptState.current = [...transcriptState.current, ...entries];
+          if (entries.length || replaceFrom !== undefined) {
+            const retained = replaceFrom === undefined ? transcriptState.current : transcriptState.current.slice(0, replaceFrom);
+            transcriptState.current = [...retained, ...entries];
             setTranscriptEntries(transcriptState.current);
           }
           try {
@@ -222,6 +275,44 @@ function Conversation({ save, visible }: { save: MainlineSave; visible: boolean 
     void runMainline(text);
   }
 
+  function submitSoftRetry(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    if (retryTarget?.number === undefined) return;
+    const requirements = new FormData(event.currentTarget).get('requirements');
+    retryDialog.current?.close();
+    void runMainline({
+      type: 'soft-retry', textIndex: retryTarget.index, requirements: typeof requirements === 'string' ? requirements : '',
+    });
+  }
+
+  const canRequest = ready && configured && !waiting;
+  const lastTurnIndex = transcriptEntries.findLastIndex(({ kind }) => kind === 'player');
+  const showTurnRetry = session.canHardRetry && lastTurnIndex === transcriptEntries.length - 1;
+  const canHardRetryTarget = session.canHardRetry && retryTarget !== undefined &&
+    (retryTarget.number === undefined ? showTurnRetry : retryTarget.index > lastTurnIndex);
+
+  function retryButton(target: RetryTarget) {
+    const label = target.number === undefined ? '重试本轮' : `重试正文 ${target.number}`;
+    return (
+      <button
+        type="button"
+        className={styles.retryButton}
+        aria-label={label}
+        aria-haspopup="dialog"
+        title={label}
+        disabled={!canRequest}
+        onClick={() => {
+          setRetryTarget(target);
+          setEditingRetry(false);
+        }}
+      >
+        <span aria-hidden="true">↻</span>
+      </button>
+    );
+  }
+
+  let textNumber = 0;
+
   return (
     <main ref={screen} className={styles.screen} data-large-text={size === 'large'} hidden={!visible}>
       <header className={styles.header}>
@@ -236,12 +327,22 @@ function Conversation({ save, visible }: { save: MainlineSave; visible: boolean 
         tabIndex={0}
       >
         <ol ref={messages} className={styles.messages}>
-          {transcriptEntries.map(({ kind, content }, index) => {
+          {transcriptEntries.map(({ kind, content, metrics }, index) => {
             const activity = activities[index];
+            const number = kind === 'text' ? ++textNumber : undefined;
             return (
               <Fragment key={index}>
                 <li data-kind={kind}>
-                  {kind === 'text' ? <PublishedStory content={content} reveal={index >= save.transcript.length} /> : (
+                  {number !== undefined ? (
+                    <>
+                      <span className={styles.speaker}>正文 {number}</span>
+                      <PublishedStory content={content} reveal={index >= revealFrom} />
+                      <footer className={styles.storyFooter}>
+                        <StoryMetrics metrics={metrics} />
+                        {retryButton({ index, number })}
+                      </footer>
+                    </>
+                  ) : (
                     <>
                       <span className={styles.speaker}>{settings.userName}</span>
                       {content}
@@ -256,13 +357,14 @@ function Conversation({ save, visible }: { save: MainlineSave; visible: boolean 
       </div>
       <form className={styles.composer} onSubmit={sendMessage}>
         {saveError && <div className={styles.feedback}><span role="alert" data-error="true">{saveError}</span></div>}
-        <div className={styles.feedback} hidden={!ready || waiting || (configured && !error)}>
+        <div className={styles.feedback} hidden={!ready || waiting || (configured && !error && !showTurnRetry)}>
           <span role="status" data-error={Boolean(error)}>
             {error || (!configured && '请先在设置中配置支持工具调用的模型。')}
           </span>
-          {error && configured && session.canRetry && (
-            <button type="button" onClick={() => void runMainline()}>重试</button>
+          {error && canRequest && session.canRetry && (
+            <button type="button" onClick={() => void runMainline()}>继续本轮</button>
           )}
+          {canRequest && showTurnRetry && retryButton({ index: lastTurnIndex })}
         </div>
         <div className={styles.inputBox}>
           <textarea
@@ -288,6 +390,51 @@ function Conversation({ save, visible }: { save: MainlineSave; visible: boolean 
           </button>
         </div>
       </form>
+      <dialog
+        ref={retryDialog}
+        className={styles.menu}
+        aria-labelledby="retry-title"
+      >
+        <h2 id="retry-title">
+          {retryTarget?.number === undefined ? '重试本轮' : `重试正文 ${retryTarget.number}`}
+        </h2>
+        {editingRetry ? (
+          <form className={styles.menuActions} onSubmit={submitSoftRetry}>
+            <label htmlFor="soft-retry-requirements">修改要求（选填）</label>
+            <textarea
+              autoFocus
+              className={styles.retryRequirements}
+              id="soft-retry-requirements"
+              name="requirements"
+              rows={3}
+              maxLength={maxMessageLength}
+            />
+            <button type="submit" disabled={!canRequest}>软重试并发布</button>
+            <button type="button" onClick={() => setEditingRetry(false)}>返回</button>
+          </form>
+        ) : (
+          <div className={styles.menuActions}>
+            {retryTarget?.number !== undefined && (
+              <button type="button" onClick={() => setEditingRetry(true)}>软重试</button>
+            )}
+            <button
+              type="button"
+              disabled={!canRequest || !canHardRetryTarget}
+              aria-describedby={canHardRetryTarget ? 'hard-retry-description' : undefined}
+              onClick={() => {
+                retryDialog.current?.close();
+                void runMainline({ type: 'hard-retry' });
+              }}
+            >
+              硬重试
+            </button>
+            <p className={styles.retryHint} id="hard-retry-description">
+              {canHardRetryTarget ? '撤回本轮修改，用原输入重新生成。' : '硬重试仅适用于有回滚记录的最近一轮。'}
+            </p>
+            <button type="button" onClick={() => retryDialog.current?.close()}>取消</button>
+          </div>
+        )}
+      </dialog>
     </main>
   );
 }
