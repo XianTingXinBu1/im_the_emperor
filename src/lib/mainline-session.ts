@@ -5,7 +5,7 @@ const maxHistoryTurns = 6;
 
 type Turn = {
   messages: MainlineMessage[];
-  inputWithContext: MainlineMessage;
+  openingMessages: MainlineMessage[];
   toolCount: number;
 };
 
@@ -38,10 +38,10 @@ export class MainlineSession {
       this.closeTurn();
       this.turn = {
         messages: [{ role: 'user', content: input }],
-        inputWithContext: {
-          role: 'user',
-          content: `可用草稿 ID 和变量名称：${JSON.stringify(this.store.keys)}\n\n玩家本轮输入：\n${input}`,
-        },
+        openingMessages: [
+          { role: 'user', content: `可用草稿 ID 和变量名称：${JSON.stringify(this.store.keys)}` },
+          { role: 'user', content: `请开始工作流，本轮用户输入：${input}。` },
+        ],
         toolCount: 0,
       };
     }
@@ -49,7 +49,7 @@ export class MainlineSession {
     if (!turn) return;
 
     while (!signal.aborted) {
-      const current = [turn.inputWithContext, ...turn.messages.slice(1)];
+      const current = [...turn.openingMessages, ...turn.messages.slice(1)];
       if (!fitsContext(current)) {
         this.closeTurn();
         return '本轮上下文已达上限，可以发送新输入继续。';
