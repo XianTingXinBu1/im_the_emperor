@@ -9,7 +9,7 @@ npm ci
 npm run dev
 ```
 
-在浏览器打开 http://localhost:3000 查看《皇帝模拟器》的标题主页。主菜单的「开始」「加载」「设置」「关于」将在相关功能实现后启用。题图为北宋范宽[《溪山行旅图》](https://commons.wikimedia.org/wiki/File:Fan_Kuan_-_Travelers_Among_Mountains_and_Streams_-_Google_Art_Project.jpg)。
+在浏览器打开 http://localhost:3000 查看《皇帝模拟器》的标题主页。点击「开始」进入聊天页，可以输入并发送消息。点击右上角齿轮可打开暂停菜单，从中退出到主页、调整消息字号或继续聊天。字号设置保存在此浏览器，退出聊天或刷新会清空当前消息。题图为北宋范宽[《溪山行旅图》](https://commons.wikimedia.org/wiki/File:Fan_Kuan_-_Travelers_Among_Mountains_and_Streams_-_Google_Art_Project.jpg)。
 
 运行 `npm run typecheck` 检查类型，运行 `npm run build` 生成生产构建。
 

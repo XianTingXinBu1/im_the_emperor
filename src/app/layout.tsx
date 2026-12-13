@@ -6,7 +6,10 @@ export const metadata: Metadata = {
   title: '皇帝模拟器',
 };
 
-export const viewport: Viewport = { themeColor: '#181612' };
+export const viewport: Viewport = {
+  themeColor: '#181612',
+  interactiveWidget: 'resizes-content',
+};
 
 export default function RootLayout({ children }: { children: ReactNode }) {
   return (

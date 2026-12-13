@@ -1,0 +1,183 @@
+.screen {
+  position: fixed;
+  top: var(--chat-top, 0px);
+  inset-inline: 0;
+  display: grid;
+  grid-template-rows: auto minmax(0, 1fr) auto;
+  width: min(100%, 52rem);
+  height: var(--chat-height, 100dvh);
+  margin-inline: auto;
+  border-inline: 1px solid var(--line);
+  background: #1e1a15;
+  font-family: system-ui, sans-serif;
+}
+
+.header {
+  display: flex;
+  align-items: center;
+  justify-content: end;
+  min-height: 54px;
+  padding-inline: clamp(10px, 3vw, 24px);
+  border-bottom: 1px solid #c1a77b29;
+}
+
+.iconButton {
+  display: grid;
+  place-items: center;
+  flex: none;
+  width: 44px;
+  height: 44px;
+  padding: 0;
+  border: 0;
+  border-radius: 11px;
+  background: transparent;
+  color: var(--muted);
+}
+
+.iconButton:not(:disabled) { cursor: pointer; }
+.iconButton:not(:disabled):hover { background: #ffffff0c; color: var(--paper); }
+
+.arrow { position: relative; display: block; width: 16px; height: 16px; }
+.arrow::before, .arrow::after {
+  content: '';
+  position: absolute;
+}
+
+.arrow::before {
+  inset: 7px 0 auto;
+  height: 2px;
+  border-radius: 1px;
+  background: currentColor;
+}
+
+.arrow::after {
+  inset: 3px auto auto 1px;
+  width: 10px;
+  height: 10px;
+  border: solid currentColor;
+  border-width: 0 0 2px 2px;
+  rotate: 45deg;
+}
+
+.sendArrow { rotate: 90deg; }
+.gear { font: 24px/1 'Noto Sans Symbols 2', system-ui, sans-serif; }
+
+.transcript {
+  min-width: 0;
+  overflow-y: auto;
+  overscroll-behavior-y: contain;
+}
+
+.messages {
+  display: grid;
+  justify-items: end;
+  gap: 12px;
+  margin: 0;
+  padding: clamp(14px, 4vw, 28px);
+  list-style: none;
+}
+
+.messages li {
+  max-width: min(85%, 34rem);
+  padding: 9px 14px;
+  border: 1px solid var(--line);
+  background: #3a2f23;
+  font-size: var(--message-size, 16px);
+  line-height: 1.6;
+  overflow-wrap: anywhere;
+  white-space: pre-wrap;
+}
+
+.screen[data-large-text='true'] { --message-size: 20px; }
+
+.composer {
+  padding: 10px clamp(10px, 3vw, 24px) max(12px, env(safe-area-inset-bottom));
+  border-top: 1px solid #c1a77b29;
+}
+
+.inputBox {
+  display: flex;
+  min-width: 0;
+  align-items: end;
+  gap: 4px;
+  padding: 3px;
+  border: 1px solid var(--line);
+  border-radius: 16px;
+  background: #29231d;
+}
+
+.inputBox:focus-within { border-color: #9c845f; }
+
+.inputBox textarea {
+  field-sizing: content;
+  flex: 1;
+  min-width: 0;
+  min-height: 44px;
+  max-height: min(8rem, 27dvh);
+  padding: 11px 8px 10px 12px;
+  resize: none;
+  border: 0;
+  outline: none;
+  background: transparent;
+  color: var(--paper);
+  font: 400 16px/1.4 system-ui, sans-serif;
+}
+
+.inputBox textarea::placeholder { color: var(--muted); }
+.send { background: #d5bc94; color: var(--ink); }
+.send:not(:disabled):hover { background: #e7cda4; color: var(--ink); }
+.send:disabled { background: #40362b; color: #aa9a83; }
+
+.menu {
+  width: min(340px, calc(100% - 28px));
+  padding: 18px;
+  border: 1px solid var(--line);
+  border-radius: 16px;
+  background: #29231d;
+  color: var(--paper);
+  box-shadow: 0 16px 48px #0007;
+}
+
+.menu::backdrop { background: #0d0b09a6; }
+.menu h2 { margin: 0 0 14px; font-size: 18px; font-weight: 600; }
+.menuActions { display: grid; gap: 8px; }
+.menu fieldset + .menuActions { margin-top: 14px; }
+.menuActions :is(a, button) {
+  display: grid;
+  place-items: center;
+  min-height: 44px;
+  padding: 6px 10px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: transparent;
+  color: var(--paper);
+  text-decoration: none;
+  cursor: pointer;
+}
+
+.menuActions :is(a, button):hover { border-color: #9c845f; background: #3a2f23; }
+.menu fieldset { margin: 0; padding: 0; border: 0; }
+.menu legend { margin-bottom: 8px; color: var(--muted); font-size: 14px; }
+.textOptions { display: grid; grid-template-columns: repeat(2, 1fr); gap: 8px; }
+.textOptions label {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 44px;
+  padding: 7px 10px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  cursor: pointer;
+}
+.textOptions label:has(:checked) { border-color: #9c845f; background: #3a2f23; }
+.textOptions input { margin: 0; accent-color: #d5bc94; }
+
+.screen :is(.iconButton, .transcript, .menuActions a, .menuActions button, .textOptions input):focus-visible {
+  outline: 2px solid var(--muted);
+  outline-offset: 2px;
+}
+.transcript:focus-visible { outline-offset: -2px; }
+
+@media (max-width: 52rem) {
+  .screen { border-inline: 0; }
+}

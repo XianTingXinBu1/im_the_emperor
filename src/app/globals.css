@@ -98,7 +98,9 @@ h1 {
   font: 600 16px/1 var(--serif);
 }
 
-.title-menu button {
+.title-menu :is(a, button) {
+  display: grid;
+  place-items: center;
   min-height: 46px;
   padding: 8px;
   border: 1px solid var(--line);
@@ -106,8 +108,12 @@ h1 {
   color: var(--paper);
   letter-spacing: 0.16em;
   text-indent: 0.16em;
+  text-decoration: none;
   opacity: 1;
 }
+
+.title-menu a:hover { border-color: var(--muted); }
+.title-menu a:focus-visible { outline: 2px solid var(--muted); outline-offset: 2px; }
 
 .painting-credit {
   position: absolute;

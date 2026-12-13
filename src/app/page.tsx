@@ -1,4 +1,6 @@
-const entries = ['开始', '加载', '设置', '关于'];
+import Link from 'next/link';
+
+const entries = ['加载', '设置', '关于'];
 
 export default function Home() {
   return (
@@ -9,6 +11,7 @@ export default function Home() {
         <h1>皇帝模拟器</h1>
         <p className="subtitle" lang="en">im_the_emperor</p>
         <nav className="title-menu" aria-label="主菜单">
+          <Link href="/chat">开始</Link>
           {entries.map((label) => (
             <button key={label} type="button" disabled>{label}</button>
           ))}
