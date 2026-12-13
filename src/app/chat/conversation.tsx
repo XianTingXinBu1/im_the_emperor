@@ -1,6 +1,5 @@
 'use client';
 
-import Link from 'next/link';
 import { useSearchParams, useSelectedLayoutSegment } from 'next/navigation';
 import { Fragment, useEffect, useRef, useState, type CSSProperties, type FormEvent } from 'react';
 import { maxMessageLength } from '../../lib/llm';
@@ -38,11 +37,8 @@ function SavedConversation({ id, visible }: { id: string; visible: boolean }) {
   if (save) return <Conversation save={save} visible={visible} />;
   if (!visible) return null;
   return (
-    <SaveScreen title="加载存档">
-      {error ? <>
-        <p role="alert">{error}</p>
-        <p><Link href="/saves">返回存档列表</Link></p>
-      </> : <p role="status">正在读取存档…</p>}
+    <SaveScreen title="加载存档" backHref="/saves" backLabel="返回存档列表">
+      {error ? <p role="alert">{error}</p> : <p role="status">正在读取存档…</p>}
     </SaveScreen>
   );
 }
@@ -249,7 +245,7 @@ function Conversation({ save, visible }: { save: MainlineSave; visible: boolean 
           transcript: () => transcriptState.current,
           onActivity: (event) => updateActivity((activity) => updateTurnActivity(activity, event)),
         },
-        (entries, change) => {
+        async (entries, change) => {
           const publications = entries.filter(({ kind }) => kind === 'text').length;
           if (publications) {
             updateActivity((activity) => ({ ...activity, publications: activity.publications + publications }));
@@ -269,7 +265,7 @@ function Conversation({ save, visible }: { save: MainlineSave; visible: boolean 
           const sessionState = session.snapshot();
           setContextUsage(sessionState.usage);
           try {
-            revision.current = saveMainlineProgress({
+            revision.current = await saveMainlineProgress({
               ...save,
               revision: revision.current,
               session: sessionState,
@@ -449,7 +445,12 @@ function Conversation({ save, visible }: { save: MainlineSave; visible: boolean 
               maxLength={maxMessageLength}
             />
             <button type="submit" disabled={!canRequest}>软重试并发布</button>
-            <button type="button" onClick={() => setEditingRetry(false)}>返回</button>
+            <button
+              type="button"
+              className="back-control"
+              aria-label="返回重试选项"
+              onClick={() => setEditingRetry(false)}
+            />
           </form>
         ) : (
           <div className={styles.menuActions}>

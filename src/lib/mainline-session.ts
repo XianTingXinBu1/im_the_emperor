@@ -146,7 +146,7 @@ export class MainlineSession {
   async run(
     input: MainlineInput | undefined,
     requests: MainlineRequests,
-    checkpoint: (entries: MainlineTranscriptEntry[], change?: MainlineTranscriptChange) => void,
+    checkpoint: (entries: MainlineTranscriptEntry[], change?: MainlineTranscriptChange) => void | Promise<void>,
     signal: AbortSignal,
   ): Promise<string | undefined> {
     if (signal.aborted) return;
@@ -160,13 +160,13 @@ export class MainlineSession {
       this.refreshSummary = state.refreshSummary === true;
       this.usage = state.usage;
       this.openTurn(start);
-      checkpoint([{ kind: 'player', content: start.input }], { type: 'truncate', index: transcriptIndex });
+      await checkpoint([{ kind: 'player', content: start.input }], { type: 'truncate', index: transcriptIndex });
     } else if (typeof input === 'string') {
       this.closeTurn();
       const start = { input };
       this.beforeTurn = { state: this.snapshotTurnState(), start, transcriptIndex: requests.transcript().length };
       this.openTurn(start);
-      checkpoint([{ kind: 'player', content: input }]);
+      await checkpoint([{ kind: 'player', content: input }]);
     } else if (input) {
       const { textIndex } = input;
       const transcript = requests.transcript();
@@ -183,7 +183,7 @@ export class MainlineSession {
       };
       this.closeTurn();
       this.openTurn(start, { textIndex, textNumber });
-      checkpoint([]);
+      await checkpoint([]);
     }
     const turn = this.turn;
     if (!turn) return;
@@ -193,7 +193,7 @@ export class MainlineSession {
       const current = [...turn.openingMessages, ...turn.messages.slice(1)];
       if (!fitsContext(current)) {
         this.closeTurn();
-        checkpoint([]);
+        await checkpoint([]);
         return '本轮上下文已达上限，可以发送新输入继续。';
       }
       const { baseUrl, model, contextWindow } = requests.context;
@@ -216,7 +216,8 @@ export class MainlineSession {
           this.summaryEnd = end;
           this.refreshSummary = false;
           this.usage = undefined;
-          checkpoint([]);
+          await checkpoint([]);
+          if (signal.aborted) return;
         }
       }
 
@@ -235,7 +236,7 @@ export class MainlineSession {
       if (turn.toolCount + calls.length > maxMainlineCalls) {
         requests.onActivity?.({ type: 'steps', steps });
         this.closeTurn();
-        checkpoint([]);
+        await checkpoint([]);
         return '本轮工具调用已达上限，可以发送新输入继续。';
       }
       const published: MainlineTranscriptEntry[] = [];
@@ -266,7 +267,7 @@ export class MainlineSession {
       requests.onActivity?.({ type: 'steps', steps });
       if (!calls.length) {
         this.closeTurn();
-        checkpoint([]);
+        await checkpoint([]);
         const error = unpublishedDrafts.values().next().value;
         if (error) return `有 ${unpublishedDrafts.size} 段正文因字数不足未发布。${error}`;
         if (revision && !revision.published) return '模型未发布修改后的正文，可以再次软重试。';
@@ -275,7 +276,7 @@ export class MainlineSession {
       turn.unpublishedDrafts = [...unpublishedDrafts];
       turn.toolCount += calls.length;
       const change = revision && published.length ? { type: 'replace-text' as const, index: revision.textIndex } : undefined;
-      checkpoint(published, change);
+      await checkpoint(published, change);
     }
   }
 }

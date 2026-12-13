@@ -31,27 +31,6 @@
   font: 600 clamp(21px, 4vw, 27px)/1.2 var(--serif);
 }
 
-.back {
-  display: inline-flex;
-  align-items: center;
-  justify-self: start;
-  gap: 7px;
-  min-height: 44px;
-  color: var(--muted);
-  font-size: 14px;
-  text-decoration: none;
-}
-
-.back::before {
-  content: '';
-  width: 7px;
-  height: 7px;
-  border: solid currentColor;
-  border-width: 0 0 1px 1px;
-  rotate: 45deg;
-}
-
-.back:hover { color: var(--paper); }
 .content { padding-block: 20px max(24px, env(safe-area-inset-bottom)); }
 
 .fields button {
@@ -180,7 +159,7 @@
 .status { margin: 10px 0 0; }
 .status[data-error='true'] { color: #f2b59a; }
 
-.back:focus-visible, .choices input:focus-visible,
+.choices input:focus-visible,
 .fields :is(input, select, button):focus-visible {
   outline: 2px solid var(--muted);
   outline-offset: 2px;

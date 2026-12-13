@@ -4,11 +4,12 @@ import Link from 'next/link';
 import { useSearchParams } from 'next/navigation';
 import { useRef } from 'react';
 import { chatHref } from '../../lib/mainline-saves';
+import { BackLink } from '../back-link';
 import styles from './chat.module.css';
 
-export function BackToChat({ className }: { className: string }) {
+export function BackToChat() {
   const id = useSearchParams().get('save');
-  return <Link className={className} href={id ? chatHref(id) : '/chat'}>返回聊天</Link>;
+  return <BackLink href={id ? chatHref(id) : '/chat'} label="返回聊天" />;
 }
 
 export function ChatPauseMenu({ saveId }: { saveId: string }) {

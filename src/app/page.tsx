@@ -12,10 +12,10 @@ export default function Home() {
           <Link href="/chat">开始</Link>
           <Link href="/saves">加载</Link>
           <Link href="/settings">设置</Link>
-          <button type="button" disabled>关于</button>
+          <Link href="/about">关于</Link>
         </nav>
       </div>
-      <p className="painting-credit">范宽《溪山行旅图》</p>
+      <p className="home-version">0.0.1</p>
     </main>
   );
 }

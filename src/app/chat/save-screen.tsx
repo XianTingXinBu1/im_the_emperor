@@ -2,17 +2,22 @@
 
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
-import { useEffect, useState, type FormEvent, type ReactNode } from 'react';
+import { useCallback, useEffect, useRef, useState, type FormEvent, type ReactNode } from 'react';
 import { maxMessageLength } from '../../lib/llm';
-import { chatHref, createMainlineSave, listMainlineSaves } from '../../lib/mainline-saves';
+import {
+  chatHref, createMainlineSave, deleteMainlineSave, listMainlineSaves, renameMainlineSave,
+} from '../../lib/mainline-saves';
 import { defaultMainlineSettings, maxNameLength, parseMainlineSettings } from '../../lib/mainline-settings';
+import { BackLink } from '../back-link';
 import styles from './save-screen.module.css';
 
-export function SaveScreen({ title, children }: { title: string; children: ReactNode }) {
+export function SaveScreen({ title, children, backHref = '/', backLabel = '返回主页' }: {
+  title: string; children: ReactNode; backHref?: string; backLabel?: string;
+}) {
   return (
     <main className={styles.screen}>
       <header className={styles.header}>
-        <Link href="/">返回主页</Link>
+        <BackLink href={backHref} label={backLabel} />
         <h1>{title}</h1>
       </header>
       {children}
@@ -115,35 +120,179 @@ export function CreateSave() {
   );
 }
 
+type SaveAction = { type: 'rename' | 'delete'; id: string; name: string; label: string };
+
+const saveDate = new Intl.DateTimeFormat('zh-CN', {
+  year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit', hour12: false,
+});
+
 export function LoadSaves() {
   const [saves, setSaves] = useState<ReturnType<typeof listMainlineSaves>>();
-  const [error, setError] = useState('');
+  const [listError, setListError] = useState('');
+  const [action, setAction] = useState<SaveAction>();
+  const [actionError, setActionError] = useState('');
+  const [pending, setPending] = useState(false);
+  const dialog = useRef<HTMLDialogElement>(null);
+  const list = useRef<HTMLUListElement>(null);
+  const title = useRef<HTMLHeadingElement>(null);
 
-  useEffect(() => {
+  const refresh = useCallback(() => {
     try {
       setSaves(listMainlineSaves());
+      setListError('');
     } catch {
-      setError('无法读取浏览器中的存档。');
+      setListError('无法读取浏览器中的存档。');
     }
   }, []);
 
+  useEffect(() => {
+    function onStorage(event: StorageEvent) {
+      if (event.storageArea === window.localStorage) refresh();
+    }
+    refresh();
+    window.addEventListener('storage', onStorage);
+    return () => window.removeEventListener('storage', onStorage);
+  }, [refresh]);
+
+  useEffect(() => {
+    if (action && dialog.current && !dialog.current.open) dialog.current.showModal();
+  }, [action]);
+
+  function openAction(next: SaveAction) {
+    setActionError('');
+    setAction(next);
+  }
+
+  function closeAction() {
+    dialog.current?.close();
+    setAction(undefined);
+  }
+
+  async function submitAction(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    if (!action || pending) return;
+    const name = new FormData(event.currentTarget).get('name');
+    setPending(true);
+    setActionError('');
+    try {
+      if (action.type === 'rename') {
+        await renameMainlineSave(action.id, typeof name === 'string' ? name : '');
+      } else {
+        await deleteMainlineSave(action.id);
+      }
+      closeAction();
+      if (action.type === 'delete') {
+        const index = saves?.findIndex(({ id }) => id === action.id) ?? -1;
+        const row = list.current?.children[index];
+        const neighbor = row?.nextElementSibling ?? row?.previousElementSibling;
+        const nextFocus = neighbor?.querySelector('a') ?? title.current;
+        nextFocus?.focus();
+      }
+      refresh();
+    } catch (reason) {
+      const message = action.type === 'rename' ? '无法重命名存档。' : '无法删除存档。';
+      setActionError(reason instanceof Error && reason.name === 'Error' ? reason.message : message);
+    } finally {
+      setPending(false);
+    }
+  }
+
   return (
-    <SaveScreen title="加载存档">
-      {error ? <p role="alert">{error}</p> : !saves ? <p role="status">正在读取存档…</p> : (
-        saves.length ? (
-          <ul className={styles.saves}>
-            {saves.map(({ id, settings, updatedAt }) => (
-              <li key={id}>
-                <Link href={chatHref(id)}>
-                  <strong>{settings.countryName} · {settings.userName}</strong>
-                  <time dateTime={new Date(updatedAt).toISOString()}>{new Date(updatedAt).toLocaleString('zh-CN')}</time>
-                </Link>
-              </li>
-            ))}
+    <main className={styles.archive}>
+      <header className={styles.archiveHeader}>
+        <BackLink href="/" label="返回主页" />
+        <div className={styles.cover}>
+          <h1 ref={title} tabIndex={-1}>加载存档</h1>
+        </div>
+      </header>
+      {listError ? <p className={styles.archiveState} role="alert">{listError}</p> : !saves ? (
+        <p className={styles.archiveState} role="status">正在读取存档…</p>
+      ) : saves.length === 0 ? (
+        <p className={styles.archiveState}>此浏览器中还没有存档。</p>
+      ) : (
+        <section aria-label="存档列表">
+          <div className={styles.listInfo}>
+            <span>共 {saves.length} 个存档</span>
+            {saves.length > 1 && <span>最近更新优先</span>}
+          </div>
+          <ul ref={list} className={styles.saves}>
+            {saves.map(({ id, name, settings, updatedAt }) => {
+              const defaultName = `${settings.countryName} · ${settings.userName}`;
+              const label = name ?? defaultName;
+              return (
+                <li key={id}>
+                  <Link className={styles.saveLink} href={chatHref(id)} aria-label={`继续游戏 ${label}`}>
+                    <div className={styles.saveDetails}>
+                      <h2>{label}</h2>
+                      {name && <p>{defaultName}</p>}
+                      <time dateTime={new Date(updatedAt).toISOString()}>{saveDate.format(updatedAt)}</time>
+                    </div>
+                    <span className={styles.resume}>继续游戏 <span aria-hidden="true">→</span></span>
+                  </Link>
+                  <div className={styles.cardActions}>
+                    <button
+                      type="button"
+                      aria-label={`重命名存档 ${label}`}
+                      aria-haspopup="dialog"
+                      onClick={() => openAction({ type: 'rename', id, name: name ?? '', label })}
+                    >重命名</button>
+                    <button
+                      type="button"
+                      className={styles.danger}
+                      aria-label={`删除存档 ${label}`}
+                      aria-haspopup="dialog"
+                      onClick={() => openAction({ type: 'delete', id, name: name ?? '', label })}
+                    >删除</button>
+                  </div>
+                </li>
+              );
+            })}
           </ul>
-        ) : <p>此浏览器中还没有存档。</p>
+        </section>
       )}
-      <Link className={styles.primary} href="/chat">新建存档</Link>
-    </SaveScreen>
+      <dialog
+        ref={dialog}
+        className={styles.dialog}
+        aria-labelledby="save-action-title"
+        aria-describedby={action?.type === 'delete' ? 'save-delete-description' : undefined}
+        onCancel={(event) => {
+          event.preventDefault();
+          if (!pending) closeAction();
+        }}
+      >
+        {action && (
+          <form onSubmit={submitAction}>
+            <h2 id="save-action-title">{action.type === 'rename' ? '重命名存档' : '删除存档'}</h2>
+            {action.type === 'rename' ? (
+              <label className={styles.field}>
+                <span>存档名称</span>
+                <input
+                  name="name"
+                  defaultValue={action.name}
+                  placeholder={action.label}
+                  maxLength={maxNameLength}
+                  readOnly={pending}
+                  required
+                />
+              </label>
+            ) : <p id="save-delete-description">永久删除「{action.label}」？此操作无法撤销。</p>}
+            {actionError && <p className={styles.error} role="alert">{actionError}</p>}
+            <div className={styles.actions}>
+              <button
+                type="button"
+                className={styles.secondary}
+                disabled={pending}
+                onClick={closeAction}
+              >取消</button>
+              <button
+                type="submit"
+                className={action.type === 'delete' ? styles.delete : styles.primary}
+                disabled={pending}
+              >{action.type === 'rename' ? '保存名称' : '确认删除'}</button>
+            </div>
+          </form>
+        )}
+      </dialog>
+    </main>
   );
 }

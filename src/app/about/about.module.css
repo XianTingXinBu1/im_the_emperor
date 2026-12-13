@@ -1,0 +1,46 @@
+.screen {
+  width: min(100%, 44rem);
+  margin-inline: auto;
+  padding: clamp(20px, 5vw, 42px) clamp(16px, 5vw, 36px) 32px;
+  font: 16px/1.5 system-ui, sans-serif;
+}
+
+.header {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  margin-bottom: 22px;
+}
+
+.header h1 { margin: 0; font: 600 2rem/1.25 var(--serif); }
+
+.profiles {
+  margin: 0;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  background: linear-gradient(105deg, #2d251d, #221d17 75%);
+}
+
+.profiles div {
+  display: grid;
+  grid-template-columns: 5rem minmax(0, 1fr);
+  align-items: center;
+  gap: 8px;
+  padding: 8px clamp(14px, 4vw, 24px);
+}
+
+.profiles div + div { border-top: 1px solid var(--line); }
+.profiles dt { color: var(--muted); }
+.profiles dd { margin: 0; }
+
+.profiles a {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 44px;
+  color: #f1d5aa;
+  text-decoration: none;
+  overflow-wrap: anywhere;
+}
+
+.profiles a:hover { text-decoration: underline; }

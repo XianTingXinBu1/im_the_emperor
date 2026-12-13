@@ -1,10 +1,11 @@
 import { parseMainlineSummary, type MainlineTranscriptEntry } from './mainline-context';
 import { isRecord } from './mainline-protocol';
 import type { MainlineSessionState } from './mainline-session';
-import { parseMainlineSettings, type MainlineSettings } from './mainline-settings';
+import { maxNameLength, parseMainlineSettings, type MainlineSettings } from './mainline-settings';
 
 export type MainlineSave = {
   id: string;
+  name?: string;
   revision: number;
   updatedAt: number;
   settings: MainlineSettings;
@@ -24,6 +25,12 @@ function validTurnState(state: MainlineSessionState, transcriptLength: number) {
     (state.summary === undefined || Boolean(parseMainlineSummary(state.summary))) &&
     (state.summaryEnd === undefined || (Number.isSafeInteger(state.summaryEnd) &&
       state.summaryEnd >= 0 && state.summaryEnd <= transcriptLength));
+}
+
+function parseSaveName(value: unknown) {
+  if (typeof value !== 'string') return;
+  const name = value.trim();
+  if (name && name.length <= maxNameLength) return name;
 }
 
 function readSave(id: string): MainlineSave | undefined {
@@ -49,7 +56,7 @@ function readSave(id: string): MainlineSave | undefined {
         delete save.session.beforeTurn;
       }
     }
-    return { ...save, settings };
+    return { ...save, name: parseSaveName(save.name), settings };
   } catch {
     return;
   }
@@ -62,12 +69,12 @@ export function loadMainlineSave(id: string) {
 }
 
 export function listMainlineSaves() {
-  const saves: Pick<MainlineSave, 'id' | 'updatedAt' | 'settings'>[] = [];
+  const saves: Pick<MainlineSave, 'id' | 'name' | 'updatedAt' | 'settings'>[] = [];
   for (let index = 0; index < localStorage.length; index++) {
     const key = localStorage.key(index);
     if (!key?.startsWith(prefix)) continue;
     const save = readSave(key.slice(prefix.length));
-    if (save) saves.push({ id: save.id, updatedAt: save.updatedAt, settings: save.settings });
+    if (save) saves.push({ id: save.id, name: save.name, updatedAt: save.updatedAt, settings: save.settings });
   }
   return saves.sort((a, b) => b.updatedAt - a.updatedAt);
 }
@@ -87,17 +94,43 @@ export function createMainlineSave(settings: MainlineSettings) {
   return save;
 }
 
+async function updateSave<T>(id: string, update: (key: string) => T): Promise<T> {
+  if (!idPattern.test(id)) throw new Error('找不到此存档。');
+  const key = prefix + id;
+  // Serialize writes to the same save across tabs when Web Locks are available.
+  if (navigator.locks) return navigator.locks.request(key, () => update(key));
+  return update(key);
+}
+
+export async function renameMainlineSave(id: string, value: string) {
+  const name = parseSaveName(value);
+  if (!name) throw new Error(`请输入存档名称，最多 ${maxNameLength} 个字符。`);
+  return updateSave(id, (key) => {
+    const stored: unknown = JSON.parse(localStorage.getItem(key) ?? 'null');
+    if (!isRecord(stored) || stored.id !== id) throw new Error('找不到此存档，或存档无法读取。');
+    localStorage.setItem(key, JSON.stringify({ ...stored, name }));
+  });
+}
+
+export function deleteMainlineSave(id: string) {
+  return updateSave(id, (key) => localStorage.removeItem(key));
+}
+
 export function saveMainlineProgress(save: MainlineSave) {
-  const key = prefix + save.id;
-  const stored: unknown = JSON.parse(localStorage.getItem(key) ?? 'null');
-  if (!isRecord(stored) || stored.revision !== save.revision) {
-    throw new Error('存档已在其他页面更新，请重新加载此存档。');
-  }
-  const revision = save.revision + 1;
-  try {
-    localStorage.setItem(key, JSON.stringify({ ...save, revision, updatedAt: Date.now() }));
-  } catch {
-    throw new Error('无法保存当前进度，请检查浏览器的可用存储空间。');
-  }
-  return revision;
+  return updateSave(save.id, (key) => {
+    const raw = localStorage.getItem(key);
+    if (raw === null) throw new Error('此存档已删除，无法保存当前进度。');
+    const stored: unknown = JSON.parse(raw);
+    if (!isRecord(stored) || stored.revision !== save.revision) {
+      throw new Error('存档已在其他页面更新，请重新加载此存档。');
+    }
+    const revision = save.revision + 1;
+    const name = parseSaveName(stored.name);
+    try {
+      localStorage.setItem(key, JSON.stringify({ ...save, name, revision, updatedAt: Date.now() }));
+    } catch {
+      throw new Error('无法保存当前进度，请检查浏览器的可用存储空间。');
+    }
+    return revision;
+  });
 }
