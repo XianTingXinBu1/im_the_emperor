@@ -63,5 +63,8 @@ test('主线代理依次兼容两种流式请求和 JSON 回退，并带回正�
   assert.equal(json.messages[0].role, 'system');
   assert.deepEqual(json.messages.slice(1), messages);
   assert.ok(Array.isArray(json.tools));
-  assert.ok(json.tools.some(({ function: definition }) => definition.name === 'show_text'));
+  const toolNames = json.tools.map(({ function: definition }) => definition.name);
+  for (const name of ['show_text', 'memory_search', 'memory_read', 'memory_update']) {
+    assert.ok(toolNames.includes(name));
+  }
 });

@@ -161,7 +161,7 @@ function Conversation({ save, visible }: { save: MainlineSave; visible: boolean 
   const retryDialog = useRef<HTMLDialogElement>(null);
   const transcriptState = useRef(save.transcript);
   const revision = useRef(save.revision);
-  const [session] = useState(() => new MainlineSession(settings.minLength, save.session));
+  const [session] = useState(() => new MainlineSession(settings, save.session));
   const [contextUsage, setContextUsage] = useState(save.session.usage);
   const [waiting, setWaiting] = useState(false);
   const [activities, setActivities] = useState<Partial<Record<number, TurnActivity>>>({});
@@ -299,7 +299,7 @@ function Conversation({ save, visible }: { save: MainlineSave; visible: boolean 
   function sendMessage(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     const text = draft.trim();
-    if (!text || !ready || !configured || request.current) return;
+    if (!text || !ready || !configured || request.current || session.needsPlayerProfile) return;
 
     setDraft('');
     input.current?.focus({ preventScroll: true });
@@ -416,7 +416,7 @@ function Conversation({ save, visible }: { save: MainlineSave; visible: boolean 
             className={`${styles.iconButton} ${styles.send}`}
             aria-label="发送"
             title="发送"
-            disabled={!ready || !configured || waiting || !draft.trim()}
+            disabled={!canRequest || session.needsPlayerProfile || !draft.trim()}
             onPointerDown={(event) => {
               if (event.button === 0 && document.activeElement === input.current) event.preventDefault();
             }}
@@ -444,7 +444,7 @@ function Conversation({ save, visible }: { save: MainlineSave; visible: boolean 
               rows={3}
               maxLength={maxMessageLength}
             />
-            <button type="submit" disabled={!canRequest}>软重试并发布</button>
+            <button type="submit" disabled={!canRequest || session.needsPlayerProfile}>软重试并发布</button>
             <button
               type="button"
               className="back-control"
@@ -455,7 +455,7 @@ function Conversation({ save, visible }: { save: MainlineSave; visible: boolean 
         ) : (
           <div className={styles.menuActions}>
             {retryTarget?.number !== undefined && (
-              <button type="button" onClick={() => setEditingRetry(true)}>软重试</button>
+              <button type="button" disabled={session.needsPlayerProfile} onClick={() => setEditingRetry(true)}>软重试</button>
             )}
             <button
               type="button"

@@ -1,23 +1,27 @@
 import { maxMessageLength } from './llm';
 import { isRecord, type MainlineCall } from './mainline-protocol';
+import {
+  MainlineMemory, isMemoryTool, memoryReadProperties, memorySearchProperties, memoryUpdateProperties, type MainlineMemoryState,
+} from './mainline-memory';
+import type { MainlineSettings } from './mainline-settings';
 
 const maxKeyLength = 80;
 const maxEntries = 24;
 const key = { type: 'string', description: `草稿 ID 或变量名称，最多 ${maxKeyLength} 个字符。` };
 const kind = { type: 'string', enum: ['draft', 'variable'] };
 
-function defineTool(name: string, description: string, properties: Record<string, object>) {
+function defineTool(name: string, description: string, properties: Record<string, object>, required = Object.keys(properties)) {
   return {
     type: 'function',
     function: {
       name,
       description,
-      parameters: { type: 'object', properties, required: Object.keys(properties), additionalProperties: false },
+      parameters: { type: 'object', properties, required, additionalProperties: false },
     },
   };
 }
 
-export const mainlineTools = [
+const baseTools = [
   defineTool('read', '读取一份草稿或一个变量。', { kind, key }),
   defineTool('write', '创建或覆写一份草稿或一个变量。写入只更新内部状态。', {
     kind,
@@ -26,11 +30,22 @@ export const mainlineTools = [
   }),
   defineTool('delete', '删除一份草稿或一个变量。', { kind, key }),
   defineTool('show_text', '读取指定草稿当前的文本，追加到玩家可见正文并返回正文编号。可以多次调用。', { key }),
+  defineTool('memory_search', '搜索人物档案和人际关系，返回记录类别、ID 和匹配片段。可按人物 ID 列出涉及其本人的关系。', memorySearchProperties, []),
+  defineTool('memory_read', '用类别和 ID 读取一份最新人物档案或关系记录。人物档案包含由关系表得出的配偶 ID。', memoryReadProperties),
 ];
+
+function withMemoryUpdate(nsfw: boolean) {
+  return [...baseTools, defineTool('memory_update', '按记录 ID 和字段名创建或编辑人物和关系，也可删除关系。整批校验后写入。',
+    memoryUpdateProperties(nsfw))];
+}
+
+export const mainlineTools = withMemoryUpdate(false);
+export const adultMainlineTools = withMemoryUpdate(true);
 
 export type MainlineStoreState = {
   drafts: [string, string][];
   variables: [string, string][];
+  memory?: MainlineMemoryState;
 };
 
 export type MainlineToolActivity = {
@@ -54,21 +69,28 @@ function parseVariableType(value: string) {
 export class MainlineStore {
   private readonly drafts: Map<string, string>;
   private readonly variables: Map<string, string>;
+  readonly memory: MainlineMemory;
 
-  constructor(private readonly minLength: number | null, state?: MainlineStoreState) {
+  constructor(private readonly settings: MainlineSettings, state?: MainlineStoreState) {
     this.drafts = new Map(state?.drafts);
     this.variables = new Map(state?.variables);
+    this.memory = new MainlineMemory(settings, state?.memory);
   }
 
   snapshot(): MainlineStoreState {
-    return { drafts: [...this.drafts], variables: [...this.variables] };
+    return {
+      drafts: [...this.drafts], variables: [...this.variables], memory: this.memory.snapshot(),
+    };
   }
 
   get keys() {
     return { drafts: [...this.drafts.keys()], variables: [...this.variables.keys()] };
   }
 
-  execute(call: MainlineCall, showText: (content: string) => number, report?: (activity: MainlineToolActivity) => void) {
+  execute(
+    call: MainlineCall, showText: (content: string) => number, report?: (activity: MainlineToolActivity) => void,
+    memoryReadOnly = false,
+  ) {
     const { name } = call.function;
     let args: unknown;
     try {
@@ -77,6 +99,15 @@ export class MainlineStore {
       const error = '工具参数须为有效 JSON。';
       report?.({ name, error });
       return { ok: false, error };
+    }
+    if (isMemoryTool(name)) {
+      const result = this.memory.execute(name, args, memoryReadOnly);
+      const id = isRecord(args) ? args.id ?? args.personId : undefined;
+      report?.({
+        name, key: typeof id === 'string' ? id.slice(0, maxKeyLength) : undefined,
+        error: result.ok ? undefined : result.error,
+      });
+      return result;
     }
     if (!isRecord(args) || typeof args.key !== 'string' || !args.key.trim() || args.key.length > maxKeyLength) {
       const error = '请提供有效的草稿 ID 或变量名称。';
@@ -94,16 +125,17 @@ export class MainlineStore {
     if (name === 'show_text') {
       const content = this.drafts.get(id);
       if (!content?.trim()) return { ok: false, error: '草稿不存在或没有可显示的正文。' };
-      if (this.minLength !== null) {
+      const { minLength } = this.settings;
+      if (minLength !== null) {
         const actualLength = content.match(/[\p{L}\p{N}]/gu)?.length ?? 0;
-        if (actualLength < this.minLength) {
+        if (actualLength < minLength) {
           return {
             ok: false,
             code: 'text_too_short',
             draftId: id,
             actualLength,
-            minLength: this.minLength,
-            error: `正文当前 ${actualLength} 字，至少需要 ${this.minLength} 字。请补写草稿后重新调用 show_text。`,
+            minLength,
+            error: `正文当前 ${actualLength} 字，至少需要 ${minLength} 字。请补写草稿后重新调用 show_text。`,
           };
         }
       }

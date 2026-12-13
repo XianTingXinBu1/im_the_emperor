@@ -4,6 +4,7 @@ import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import { useCallback, useEffect, useRef, useState, type FormEvent, type ReactNode } from 'react';
 import { maxMessageLength } from '../../lib/llm';
+import { adultCharacterAge, maxPersonDescriptionLength } from '../../lib/mainline-memory';
 import {
   chatHref, createMainlineSave, deleteMainlineSave, listMainlineSaves, renameMainlineSave,
 } from '../../lib/mainline-saves';
@@ -25,12 +26,20 @@ export function SaveScreen({ title, children, backHref = '/', backLabel = '返�
   );
 }
 
+function optionalNumber(data: FormData, name: string) {
+  const value = data.get(name);
+  return typeof value === 'string' && value !== '' ? Number(value) : null;
+}
+
 export function CreateSave() {
   const router = useRouter();
+  const [age, setAge] = useState<number>();
+  const [nsfw, setNsfw] = useState(defaultMainlineSettings.nsfw);
   const [subjective, setSubjective] = useState(true);
   const [lengthLimited, setLengthLimited] = useState(false);
   const [creating, setCreating] = useState(false);
   const [error, setError] = useState('');
+  const canEnableNsfw = age !== undefined && age >= adultCharacterAge;
 
   function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -51,68 +60,137 @@ export function CreateSave() {
     }
 
     try {
-      const save = createMainlineSave(settings);
+      const save = createMainlineSave(settings, {
+        age: optionalNumber(data, 'age'),
+        lifespan: optionalNumber(data, 'lifespan'),
+        heightCm: optionalNumber(data, 'heightCm'),
+        health: optionalNumber(data, 'health'),
+        status: String(data.get('status') ?? '').trim() || null,
+      });
       setCreating(true);
       router.replace(chatHref(save.id));
-    } catch {
-      setError('无法创建存档，请检查此浏览器的存储权限和空间。');
+    } catch (reason) {
+      setError(reason instanceof Error && reason.name === 'Error'
+        ? reason.message
+        : '无法创建存档，请检查此浏览器的存储权限和空间。');
     }
   }
 
   return (
     <SaveScreen title="新建存档">
       <form className={styles.form} onSubmit={submit}>
-        <label className={styles.field}>
-          <span>国家名称</span>
-          <input name="countryName" maxLength={maxNameLength} required />
-        </label>
-        <label className={styles.field}>
-          <span>角色名称</span>
-          <input name="userName" maxLength={maxNameLength} required />
-        </label>
-        <label className={styles.field}>
-          <span>叙述人称</span>
-          <select name="perspective" defaultValue={defaultMainlineSettings.perspective}>
-            <option value="first">第一人称（我）</option>
-            <option value="second">第二人称（你）</option>
-            <option value="third">第三人称（角色名）</option>
-          </select>
-        </label>
-        <label className={styles.field}>
-          <span>操控模式</span>
-          <select
-            name="controlMode"
-            defaultValue={defaultMainlineSettings.controlMode}
-            onChange={(event) => setSubjective(event.target.value === 'subjective')}
-          >
-            <option value="subjective">主观操控（由玩家决定角色行为）</option>
-            <option value="objective">客观操控（AI 可以补写角色行为）</option>
-          </select>
-        </label>
-        <label className={styles.field} hidden={!subjective}>
-          <span>抢话设置</span>
-          <select name="interruption" defaultValue={defaultMainlineSettings.interruption} disabled={!subjective}>
-            <option value="none">不抢话</option>
-            <option value="retell">可转述</option>
-          </select>
-        </label>
-        <label className={styles.field}>
-          <span>正文长度</span>
-          <select value={lengthLimited ? 'minimum' : 'unlimited'} onChange={(event) => setLengthLimited(event.target.value === 'minimum')}>
-            <option value="unlimited">不限制</option>
-            <option value="minimum">设定每次发布的最低字数</option>
-          </select>
-        </label>
-        {lengthLimited && (
+        <fieldset className={styles.group}>
+          <legend>基本资料</legend>
           <label className={styles.field}>
-            <span>最低字数</span>
-            <input name="minLength" type="number" min={1} max={maxMessageLength} step={1} required />
+            <span>国家名称</span>
+            <input name="countryName" maxLength={maxNameLength} required />
           </label>
-        )}
-        <label className={styles.checkbox}>
-          <input name="nsfw" type="checkbox" defaultChecked={defaultMainlineSettings.nsfw} />
-          启用 NSFW 内容
-        </label>
+          <label className={styles.field}>
+            <span>角色名称</span>
+            <input name="userName" maxLength={maxNameLength} required />
+          </label>
+        </fieldset>
+        <fieldset className={styles.group} aria-describedby="initial-profile-hint">
+          <legend>初始状态</legend>
+          <p id="initial-profile-hint" className={styles.hint}>以下各项均可留空，由模型根据设定和剧情补齐。</p>
+          <label className={styles.field}>
+            <span>角色年龄（岁）</span>
+            <input
+              name="age"
+              type="number"
+              min={0}
+              max={Number.MAX_SAFE_INTEGER}
+              step={1}
+              onChange={(event) => {
+                const value = event.currentTarget.valueAsNumber;
+                const validAge = Number.isSafeInteger(value) && value >= 0 ? value : undefined;
+                setAge(validAge);
+                if (validAge === undefined || validAge < adultCharacterAge) setNsfw(false);
+              }}
+            />
+          </label>
+          <label className={styles.field}>
+            <span>预计寿命（岁）</span>
+            <input name="lifespan" type="number" min={0} max={Number.MAX_SAFE_INTEGER} step={1} />
+          </label>
+          <label className={styles.field}>
+            <span>身高（厘米）</span>
+            <input
+              name="heightCm"
+              type="number"
+              min={0}
+              step="any"
+              onChange={(event) => {
+                const input = event.currentTarget;
+                input.setCustomValidity(input.valueAsNumber === 0 ? '身高须大于 0 厘米。' : '');
+              }}
+            />
+          </label>
+          <label className={styles.field}>
+            <span>健康度（0–100）</span>
+            <input name="health" type="number" min={0} max={100} step={1} />
+          </label>
+          <label className={`${styles.field} ${styles.fullWidth}`}>
+            <span>开局状态</span>
+            <textarea name="status" rows={3} maxLength={maxPersonDescriptionLength} placeholder="例如：初登皇位，旅途劳顿" />
+          </label>
+        </fieldset>
+        <fieldset className={styles.group}>
+          <legend>创作设置</legend>
+          <label className={styles.field}>
+            <span>叙述人称</span>
+            <select name="perspective" defaultValue={defaultMainlineSettings.perspective}>
+              <option value="first">第一人称（我）</option>
+              <option value="second">第二人称（你）</option>
+              <option value="third">第三人称（角色名）</option>
+            </select>
+          </label>
+          <label className={styles.field}>
+            <span>操控模式</span>
+            <select
+              name="controlMode"
+              defaultValue={defaultMainlineSettings.controlMode}
+              onChange={(event) => setSubjective(event.target.value === 'subjective')}
+            >
+              <option value="subjective">主观操控（由玩家决定角色行为）</option>
+              <option value="objective">客观操控（AI 可以补写角色行为）</option>
+            </select>
+          </label>
+          <label className={styles.field} hidden={!subjective}>
+            <span>抢话设置</span>
+            <select name="interruption" defaultValue={defaultMainlineSettings.interruption} disabled={!subjective}>
+              <option value="none">不抢话</option>
+              <option value="retell">可转述</option>
+            </select>
+          </label>
+          <label className={styles.field}>
+            <span>正文长度</span>
+            <select value={lengthLimited ? 'minimum' : 'unlimited'} onChange={(event) => setLengthLimited(event.target.value === 'minimum')}>
+              <option value="unlimited">不限制</option>
+              <option value="minimum">设定每次发布的最低字数</option>
+            </select>
+          </label>
+          {lengthLimited && (
+            <label className={styles.field}>
+              <span>最低字数</span>
+              <input name="minLength" type="number" min={1} max={maxMessageLength} step={1} required />
+            </label>
+          )}
+          <div className={styles.contentSetting}>
+            <label className={styles.checkbox}>
+              <input
+                name="nsfw"
+                type="checkbox"
+                checked={nsfw}
+                disabled={!canEnableNsfw}
+                onChange={(event) => setNsfw(event.currentTarget.checked)}
+                aria-describedby="nsfw-hint"
+              />
+              启用 NSFW 内容
+            </label>
+            <p id="nsfw-hint" className={styles.hint}>默认关闭。角色年龄满 {adultCharacterAge} 岁后可开启。</p>
+          </div>
+        </fieldset>
         {error && <p className={styles.error} role="alert">{error}</p>}
         <button className={styles.primary} type="submit" disabled={creating}>创建存档</button>
       </form>

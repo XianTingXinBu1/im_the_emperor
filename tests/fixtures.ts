@@ -3,6 +3,7 @@ import type { MainlineCall } from '../src/lib/mainline-protocol';
 import { defaultMainlineSettings } from '../src/lib/mainline-settings';
 
 export const settings = { ...defaultMainlineSettings, countryName: '景国', userName: '萧明' };
+export const initialProfile = { age: 26, lifespan: 80, heightCm: 172, health: 85, status: '初登皇位' };
 
 export function toolCall(name: string, args: object, id = name): MainlineCall {
   return { id, type: 'function', function: { name, arguments: JSON.stringify(args) } };

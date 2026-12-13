@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { maxMessageLength } from '../src/lib/llm';
 import { MainlineStore } from '../src/lib/mainline-tools';
-import { toolCall } from './fixtures';
+import { settings, toolCall } from './fixtures';
 
 const jsonValues = [
   ['number', 65, 70.5],
@@ -19,7 +19,7 @@ function neverPublish(): never {
 
 for (const [type, first, next] of jsonValues) {
   test(`变量 ${type} 可同类型覆写，并拒绝其余 JSON 类型`, () => {
-    const store = new MainlineStore(null);
+    const store = new MainlineStore(settings);
     const write = (value: unknown) => store.execute(
       toolCall('write', { kind: 'variable', key: 'health', value: JSON.stringify(value) }), neverPublish,
     );
@@ -41,7 +41,7 @@ for (const [type, first, next] of jsonValues) {
 }
 
 test('旧存档沿用已存值的类型，变量删除后可以用新类型重建', () => {
-  const store = new MainlineStore(null, { drafts: [], variables: [['health', '65']] });
+  const store = new MainlineStore(settings, { drafts: [], variables: [['health', '65']] });
   const target = { kind: 'variable', key: 'health' };
   assert.equal(store.execute(toolCall('write', { ...target, value: '未知' }), neverPublish).ok, false);
   const mismatch = store.execute(toolCall('write', { ...target, value: '"未知"' }), neverPublish);
@@ -54,7 +54,7 @@ test('旧存档沿用已存值的类型，变量删除后可以用新类型重�
 });
 
 test('草稿保存纯文本，发布只计 Unicode 字母和数字', () => {
-  const store = new MainlineStore(3);
+  const store = new MainlineStore({ ...settings, minLength: 3 });
   const target = { kind: 'draft', key: 'scene' };
   const show = toolCall('show_text', { key: target.key });
   assert.equal(store.execute(show, neverPublish).ok, false);

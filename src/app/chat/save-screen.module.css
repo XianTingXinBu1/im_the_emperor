@@ -10,16 +10,29 @@
 
 .form {
   display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: 16px;
+  gap: 20px;
   padding: clamp(16px, 4vw, 26px);
   border: 1px solid var(--line);
   background: #231e18;
 }
 
-.field { display: grid; align-content: start; gap: 6px; color: var(--muted); }
+.group {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 12px 16px;
+  min-width: 0;
+  margin: 0;
+  padding: 8px 0 0;
+  border: 0;
+  border-top: 1px solid var(--line);
+}
+
+.group legend { padding-right: 12px; color: var(--paper); font: 600 1.25rem/1.4 var(--serif); }
+.hint { margin: 0; color: var(--muted); font-size: .875rem; }
+.group > .hint, .fullWidth, .contentSetting { grid-column: 1 / -1; }
+.field { display: grid; min-width: 0; align-content: start; gap: 6px; color: var(--muted); }
 .field[hidden] { display: none; }
-.field :is(input, select) {
+.field :is(input, select, textarea) {
   width: 100%;
   min-width: 0;
   min-height: 44px;
@@ -31,8 +44,10 @@
   font: inherit;
 }
 
-.checkbox { display: flex; grid-column: 1 / -1; align-items: center; gap: 8px; min-height: 44px; }
+.field textarea { resize: vertical; }
+.checkbox { display: flex; align-items: center; gap: 8px; min-height: 44px; }
 .checkbox input { width: 1.125rem; height: 1.125rem; accent-color: #d5bc94; }
+.checkbox:has(:disabled) { color: var(--muted); }
 .error { grid-column: 1 / -1; margin: 0; color: #f2b59a; }
 
 .primary {
@@ -53,7 +68,7 @@
 
 .primary:hover { background: #e7cda4; }
 .primary:disabled { opacity: .65; cursor: default; }
-:is(.screen, .archive) :is(a, button, select, input):focus-visible {
+:is(.screen, .archive) :is(a, button, select, input, textarea):focus-visible {
   outline: 2px solid var(--muted);
   outline-offset: 2px;
 }
@@ -232,7 +247,7 @@
 .dialog .actions { justify-content: flex-end; }
 
 @media (max-width: 36rem) {
-  .form { grid-template-columns: minmax(0, 1fr); }
+  .group { grid-template-columns: minmax(0, 1fr); }
   .cover {
     background:
       linear-gradient(90deg, #282018f0, #28201852),

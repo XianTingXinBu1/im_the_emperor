@@ -1,20 +1,21 @@
 import assert from 'node:assert/strict';
 import test, { type TestContext } from 'node:test';
-import { parseMainlineMessages, type MainlineCall, type MainlineMessage } from '../src/lib/mainline-protocol';
+import { maxMainlineCalls, maxMainlineContext, parseMainlineMessages, type MainlineCall, type MainlineMessage } from '../src/lib/mainline-protocol';
 import { createMainlineSave, loadMainlineSave, saveMainlineProgress } from '../src/lib/mainline-saves';
 import { MainlineSession, type MainlineInput, type MainlineTranscriptChange } from '../src/lib/mainline-session';
 import type { MainlineTranscriptEntry } from '../src/lib/mainline-context';
 import type { MainlineCompletion } from '../src/lib/mainline-stream';
-import { installSaveStorage, settings, toolCall } from './fixtures';
+import type { PlayerInitialProfile } from '../src/lib/mainline-memory';
+import { initialProfile, installSaveStorage, settings, toolCall } from './fixtures';
 
 type Requests = Parameters<MainlineSession['run']>[1];
 const done: MainlineCompletion = { reply: { role: 'assistant', content: null } };
 const metrics = { inputTokens: 1234, cachedTokens: 1024, outputTokens: 58, processingMs: 1500 };
 
-function startGame(test: TestContext, minLength: number | null = null) {
+function startGame(test: TestContext, minLength: number | null = null, profile: PlayerInitialProfile = initialProfile) {
   installSaveStorage(test);
-  let save = createMainlineSave({ ...settings, minLength });
-  let session = new MainlineSession(minLength, save.session);
+  let save = createMainlineSave({ ...settings, minLength }, profile);
+  let session = new MainlineSession(save.settings, save.session);
   const checkpoint = async (entries: MainlineTranscriptEntry[], change?: MainlineTranscriptChange) => {
     const transcript = [...save.transcript];
     if (change?.type === 'truncate') transcript.splice(change.index);
@@ -28,7 +29,7 @@ function startGame(test: TestContext, minLength: number | null = null) {
     get session() { return session; },
     reload() {
       save = loadMainlineSave(save.id);
-      session = new MainlineSession(minLength, save.session);
+      session = new MainlineSession(save.settings, save.session);
     },
     run(input: MainlineInput | undefined, reply: Requests['reply'], options: Partial<Requests> = {}) {
       return session.run(input, {
@@ -64,6 +65,96 @@ function toolResult(messages: MainlineMessage[], id: string) {
   assert.ok(result?.role === 'tool');
   return JSON.parse(result.content);
 }
+
+function updateProfile(fields: PlayerInitialProfile) {
+  return toolCall('memory_update', { changes: [{ target: 'person', id: 'player', fields }] });
+}
+
+test('主角基本字段存入档案后才可结束，已填写的值和零健康度计入', async (t) => {
+  const game = startGame(t, null, { age: 23, health: 0 });
+  let phase = 0;
+  const notice = await game.run('入宫', async (messages) => {
+    switch (phase++) {
+      case 0:
+        assert.match(messages.at(-2)?.content ?? '', /尚缺 预计寿命（lifespan）、身高（heightCm）、角色状态（status）/);
+        return done;
+      case 1:
+        assert.match(messages.at(-1)?.content ?? '', /尚缺 .*lifespan.*heightCm.*status/);
+        return calls(updateProfile({ lifespan: 80, heightCm: 178, status: null }));
+      case 2:
+        assert.equal(toolResult(messages, 'memory_update').ok, true);
+        return done;
+      case 3:
+        assert.match(messages.at(-1)?.content ?? '', /尚缺 角色状态（status）。/);
+        return calls(updateProfile({ status: '初登皇位' }));
+      default:
+        assert.equal(toolResult(messages, 'memory_update').ok, true);
+        return done;
+    }
+  });
+  assert.equal(notice, undefined);
+  assert.equal(phase, 5);
+  game.reload();
+  assert.equal(game.session.canRetry, false);
+  assert.deepEqual(game.save.session.store.memory?.people[0], {
+    id: 'player', name: settings.userName, kind: 'player', age: 23, health: 0,
+    lifespan: 80, heightCm: 178, status: '初登皇位',
+  });
+});
+
+test('模型反复结束时保留未完成回合，重载后须继续补齐才能换回合', async (t) => {
+  const game = startGame(t, null, {});
+  let attempts = 0;
+  const notice = await game.run('入宫', async () => {
+    attempts++;
+    return done;
+  });
+  assert.equal(attempts, 3);
+  assert.match(notice ?? '', /仍缺 .*age.*status.*继续本轮/);
+  game.reload();
+  assert.equal(game.session.canRetry, true);
+  assert.equal(game.session.needsPlayerProfile, true);
+  assert.equal(game.save.session.history.length, 0);
+  assert.match(await game.run('出城', async () => assert.fail('不得开启新回合')) ?? '', /继续本轮/);
+  let phase = 0;
+  assert.equal(await game.run(undefined, async (messages) => {
+    if (phase++ === 0) {
+      assert.match(messages.at(-1)?.content ?? '', /主角档案尚缺/);
+      return calls(updateProfile(initialProfile));
+    }
+    return done;
+  }), undefined);
+  assert.deepEqual(game.save.transcript, [{ kind: 'player', content: '入宫' }]);
+  assert.equal(game.session.canRetry, false);
+});
+
+test('补齐期间遇到工具或上下文上限时仍可继续同一回合', async (t) => {
+  const game = startGame(t, null, {});
+  const read = toolCall('memory_read', { target: 'person', id: 'player' });
+  let phase = 0;
+  const toolLimit = await game.run('入宫', async () => {
+    if (phase++ === 0) return calls(...Array.from({ length: maxMainlineCalls }, (_, index) => ({ ...read, id: 'read-' + index })));
+    return calls(read);
+  });
+  assert.match(toolLimit ?? '', /工具调用已达上限.*继续本轮/);
+  game.reload();
+  assert.equal(game.session.needsPlayerProfile, true);
+  const contextLimit = await game.run(undefined, async () => ({
+    reply: { role: 'assistant', content: null, reasoning_content: '住'.repeat(maxMainlineContext), tool_calls: [read] },
+  }));
+  assert.match(contextLimit ?? '', /上下文已达上限.*继续本轮/);
+  game.reload();
+  assert.equal(game.session.needsPlayerProfile, true);
+  phase = 0;
+  assert.equal(await game.run(undefined, async (messages) => {
+    if (phase++ === 0) {
+      assert.match(messages.at(-1)?.content ?? '', /入宫/);
+      return calls(updateProfile(initialProfile));
+    }
+    return done;
+  }), undefined);
+  assert.equal(game.session.canRetry, false);
+});
 
 test('中断后从存档继续当前回合，并能修复字数不足的草稿', async (t) => {
   const game = startGame(t, 3);
@@ -201,6 +292,79 @@ test('硬重试从保存的检查点恢复草稿、变量、历史和正文，�
   });
   assert.deepEqual(game.save.transcript.map(({ content }) => content), ['整装', '整装完毕。', '出城', '出了城门。']);
   assert.deepEqual(game.save.session.store.variables, [['health', '80']]);
+});
+
+test('人物记忆更新以工具结果追加，恢复回合时沿用原表，硬重试恢复人物和关系', async (t) => {
+  const game = startGame(t);
+  const update = (...changes: object[]) => toolCall('memory_update', { changes });
+  const person = (fields: object) => ({ target: 'person', id: 'shen', fields });
+  const relation = (notes: string) => ({ target: 'relationship', id: 'trust', fields: { notes } });
+  const read = toolCall('memory_read', { target: 'person', id: 'shen' });
+  let phase = 0;
+  await game.run('进殿', async () => phase++ === 0 ? calls(update(
+    person({ kind: 'male_npc', name: '沈卿', health: 80 }),
+    { target: 'relationship', id: 'trust', fields: { kind: 'attitude', fromId: 'shen', toId: 'player', notes: '尊敬' } },
+  )) : done);
+  const previous = game.save.session.store.memory;
+  assert.ok(previous);
+  const olderHistory = game.save.session.history.flat();
+  let opening: MainlineMessage[] = [];
+  let interrupted: MainlineMessage[] = [];
+
+  phase = 0;
+  await assert.rejects(game.run('传沈卿', async (messages) => {
+    if (phase++ === 0) {
+      opening = messages;
+      assert.deepEqual(messages.slice(0, olderHistory.length), olderHistory);
+      assert.match(messages.at(-2)?.content ?? '', /本轮人物记忆.*沈卿",null,80.*尊敬/);
+      assert.match(messages.at(-1)?.content ?? '', /传沈卿/);
+      return calls(update(person({ health: 65 }), relation('担忧')));
+    }
+    assert.deepEqual(messages.slice(0, opening.length), opening);
+    assert.equal(toolResult(messages, 'memory_update').ok, true);
+    interrupted = messages;
+    throw new Error('模拟断线');
+  }), /模拟断线/);
+
+  game.reload();
+  assert.equal(game.save.session.store.memory?.people[1].health, 65);
+  assert.equal(game.save.session.store.memory?.relationships[0].notes, '担忧');
+  phase = 0;
+  await game.run(undefined, async (messages) => {
+    if (phase++ === 0) {
+      assert.deepEqual(messages, interrupted);
+      return calls(read);
+    }
+    assert.equal(toolResult(messages, read.id).value.health, 65);
+    return done;
+  });
+
+  await game.run({ type: 'hard-retry' }, async (messages) => {
+    assert.deepEqual(messages, opening);
+    assert.deepEqual(game.save.session.store.memory, previous);
+    return done;
+  });
+  game.reload();
+  assert.deepEqual(game.save.session.store.memory, previous);
+});
+
+test('软重试可以读人物档案，但拒绝更改人物和关系', async (t) => {
+  const game = startGame(t);
+  let phase = 0;
+  await game.run('入宫', async () => phase++ === 0 ? calls(draft('宫门开了。'), show) : done);
+  const memory = game.save.session.store.memory;
+  const update = toolCall('memory_update', { changes: [{ target: 'person', id: 'player', fields: { health: 20 } }] });
+  const read = toolCall('memory_read', { target: 'person', id: 'player' });
+  phase = 0;
+  await game.run({ type: 'soft-retry', textIndex: 1, requirements: '改写' }, async (messages) => {
+    if (phase++ === 0) return calls(update, read, draft('宫门终于开启。'), show);
+    assert.match(toolResult(messages, update.id).error, /只读/);
+    assert.equal(toolResult(messages, read.id).value.name, settings.userName);
+    return done;
+  });
+  game.reload();
+  assert.deepEqual(game.save.session.store.memory, memory);
+  assert.equal(game.save.transcript[1].content, '宫门终于开启。');
 });
 
 test('上下文达到 80% 时只压缩较早回合，保留近期历史和阅读区原文', async (t) => {

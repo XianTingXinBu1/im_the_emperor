@@ -7,7 +7,7 @@ import { llmFieldLimits, parseLlmConnection, type ChatMessage, type LlmConfig, t
 import { parseMainlineSummary, type MainlineTranscriptEntry } from './mainline-context';
 import { isRecord, parseContextTokens, parseMainlineReply, readMainlineReasoning, type MainlineMessage } from './mainline-protocol';
 import { buildMainlinePrompt, type MainlineSettings } from './mainline-settings';
-import { mainlineTools } from './mainline-tools';
+import { adultMainlineTools, mainlineTools } from './mainline-tools';
 import { parseMainlineMetrics, type MainlineProgress } from './mainline-stream';
 
 const nonPublicIpv4 = new BlockList();
@@ -208,14 +208,15 @@ export function completeMainline(
   config: LlmConfig, messages: MainlineMessage[], settings: MainlineSettings, signal: AbortSignal,
   report?: (progress: MainlineProgress) => void,
 ) {
-  return requestMainlineCompletion(config, messages, buildMainlinePrompt(settings), signal, report);
+  const tools = settings.nsfw ? adultMainlineTools : mainlineTools;
+  return requestMainlineCompletion(config, messages, buildMainlinePrompt(settings), signal, report, tools);
 }
 
 async function requestMainlineCompletion(
   config: LlmConfig, messages: MainlineMessage[], prompt: string, signal: AbortSignal,
-  report?: (progress: MainlineProgress) => void,
+  report?: (progress: MainlineProgress) => void, tools = mainlineTools,
 ) {
-  const body = { model: config.model, messages: [{ role: 'system', content: prompt }, ...messages], tools: mainlineTools };
+  const body = { model: config.model, messages: [{ role: 'system', content: prompt }, ...messages], tools };
   const path = '/chat/completions';
   let response: ProviderResponse;
   if (report) {

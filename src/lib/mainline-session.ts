@@ -3,9 +3,15 @@ import { mainlineCompressionEnd, summarizeMainlineTurns, type MainlineTranscript
 import { maxMainlineCalls, maxMainlineContext, maxMainlineMessages, type MainlineMessage } from './mainline-protocol';
 import { MainlineStore, type MainlineStoreState, type MainlineToolActivity } from './mainline-tools';
 import type { MainlineCompletion, MainlineProgress } from './mainline-stream';
+import type { MainlineSettings } from './mainline-settings';
 
 const compressionThreshold = 0.8;
 const summaryPrefix = '较早回合的剧情摘要：\n';
+const maxProfilePrompts = 2;
+
+function completeProfileInstruction(fields: string) {
+  return `主角档案尚缺 ${fields}。请根据玩家设定和剧情确定具体值，并调用 memory_update 写入 target 为 person、id 为 player 的档案。沿用已填写的值，全部补齐后才能结束本轮。`;
+}
 
 type ContextUsage = Pick<LlmConfig, 'baseUrl' | 'model'> & { tokens: number };
 
@@ -80,8 +86,8 @@ export class MainlineSession {
   private turn?: Turn;
   private beforeTurn?: TurnCheckpoint;
 
-  constructor(private readonly minLength: number | null, state: MainlineSessionState) {
-    this.store = new MainlineStore(minLength, state.store);
+  constructor(private readonly settings: MainlineSettings, state: MainlineSessionState) {
+    this.store = new MainlineStore(settings, state.store);
     this.history = state.history;
     this.summary = state.summary;
     this.summaryEnd = state.summaryEnd ?? 0;
@@ -106,6 +112,10 @@ export class MainlineSession {
     return this.turn !== undefined;
   }
 
+  get needsPlayerProfile() {
+    return Boolean(this.turn && !this.turn.revision && this.missingPlayerProfile());
+  }
+
   get canHardRetry() {
     return this.beforeTurn !== undefined;
   }
@@ -114,13 +124,21 @@ export class MainlineSession {
     return this.turn?.revision?.textIndex;
   }
 
+  private missingPlayerProfile() {
+    return this.store.memory.missingPlayerProfileFields.map(([key, label]) => `${label}（${key}）`).join('、');
+  }
+
   private openTurn({ input, reference }: TurnStart, revision?: Turn['revision']) {
+    const memory = this.store.memory.openingTable(reference?.playerInput ? reference.playerInput + '\n' + input : input);
     const openingMessages: MainlineMessage[] = [
       { role: 'user', content: `可用草稿 ID 和变量名称：${JSON.stringify(this.store.keys)}` },
+      { role: 'user', content: `本轮人物记忆：${JSON.stringify(memory)}` },
     ];
     if (reference) {
       openingMessages.push({ role: 'user', content: `待修订正文资料：${JSON.stringify(reference)}` });
     }
+    const missingProfile = revision ? '' : this.missingPlayerProfile();
+    if (missingProfile) openingMessages.push({ role: 'user', content: completeProfileInstruction(missingProfile) });
     openingMessages.push({ role: 'user', content: reference ? input : `请开始工作流，本轮用户输入：${input}。` });
     this.turn = {
       messages: [{ role: 'user', content: input }],
@@ -129,6 +147,7 @@ export class MainlineSession {
       unpublishedDrafts: [],
       revision,
     };
+    return this.turn;
   }
 
   private closeTurn() {
@@ -150,10 +169,14 @@ export class MainlineSession {
     signal: AbortSignal,
   ): Promise<string | undefined> {
     if (signal.aborted) return;
-    if (typeof input === 'object' && input.type === 'hard-retry') {
+    const hardRetry = typeof input === 'object' && input.type === 'hard-retry';
+    if (input !== undefined && !hardRetry && this.needsPlayerProfile) {
+      return '主角档案尚未补齐，请继续本轮。';
+    }
+    if (hardRetry) {
       if (!this.beforeTurn) return '当前回合没有可恢复的回合记录。';
       const { state, start, transcriptIndex } = this.beforeTurn;
-      this.store = new MainlineStore(this.minLength, state.store);
+      this.store = new MainlineStore(this.settings, state.store);
       this.history = state.history;
       this.summary = state.summary;
       this.summaryEnd = state.summaryEnd ?? 0;
@@ -167,7 +190,7 @@ export class MainlineSession {
       this.beforeTurn = { state: this.snapshotTurnState(), start, transcriptIndex: requests.transcript().length };
       this.openTurn(start);
       await checkpoint([{ kind: 'player', content: input }]);
-    } else if (input) {
+    } else if (input?.type === 'soft-retry') {
       const { textIndex } = input;
       const transcript = requests.transcript();
       const target = transcript[textIndex];
@@ -189,9 +212,18 @@ export class MainlineSession {
     if (!turn) return;
 
     let textNumber = requests.transcript().filter(({ kind }) => kind === 'text').length;
+    let profilePrompts = 0;
     while (!signal.aborted) {
+      const missingProfile = turn.revision ? '' : this.missingPlayerProfile();
       const current = [...turn.openingMessages, ...turn.messages.slice(1)];
       if (!fitsContext(current)) {
+        if (missingProfile) {
+          // Rebuild from the original input and current records so the next request fits.
+          const start = this.beforeTurn?.start ?? { input: turn.messages[0].content ?? '' };
+          this.openTurn(start).unpublishedDrafts = turn.unpublishedDrafts;
+          await checkpoint([]);
+          return `本轮上下文已达上限，主角档案仍缺 ${missingProfile}，请继续本轮。`;
+        }
         this.closeTurn();
         await checkpoint([]);
         return '本轮上下文已达上限，可以发送新输入继续。';
@@ -235,6 +267,11 @@ export class MainlineSession {
       const calls = reply.tool_calls ?? [];
       if (turn.toolCount + calls.length > maxMainlineCalls) {
         requests.onActivity?.({ type: 'steps', steps });
+        if (missingProfile) {
+          turn.toolCount = 0;
+          await checkpoint([]);
+          return `本轮工具调用已达上限，主角档案仍缺 ${missingProfile}，请继续本轮。`;
+        }
         this.closeTurn();
         await checkpoint([]);
         return '本轮工具调用已达上限，可以发送新输入继续。';
@@ -242,7 +279,7 @@ export class MainlineSession {
       const published: MainlineTranscriptEntry[] = [];
       const { revision } = turn;
       const unpublishedDrafts = new Map(turn.unpublishedDrafts);
-      turn.messages.push(reply);
+      if (calls.length || !missingProfile) turn.messages.push(reply);
       for (const call of calls) {
         const result = this.store.execute(call, (content) => {
           const entry: MainlineTranscriptEntry = { kind: 'text', content, metrics };
@@ -257,7 +294,7 @@ export class MainlineSession {
           }
           published.push(entry);
           return ++textNumber;
-        }, (tool) => steps.push({ type: 'tool', tool }));
+        }, (tool) => steps.push({ type: 'tool', tool }), revision !== undefined);
         if ('draftId' in result && result.draftId !== undefined) {
           if (result.code === 'text_too_short') unpublishedDrafts.set(result.draftId, result.error);
           else if (result.ok) unpublishedDrafts.delete(result.draftId);
@@ -266,6 +303,18 @@ export class MainlineSession {
       }
       requests.onActivity?.({ type: 'steps', steps });
       if (!calls.length) {
+        if (missingProfile) {
+          const instruction = completeProfileInstruction(missingProfile);
+          const last = current.at(-1);
+          if (last?.role !== 'user' || last.content !== instruction) {
+            turn.messages.push({ role: 'user', content: instruction });
+          }
+          await checkpoint([]);
+          if (++profilePrompts > maxProfilePrompts) {
+            return `主角档案仍缺 ${missingProfile}，请继续本轮。`;
+          }
+          continue;
+        }
         this.closeTurn();
         await checkpoint([]);
         const error = unpublishedDrafts.values().next().value;

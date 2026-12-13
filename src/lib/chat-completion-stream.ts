@@ -1,9 +1,11 @@
 import type { IncomingMessage } from 'node:http';
 import { isRecord, maxMainlineCalls, maxMainlineContext } from './mainline-protocol';
 import { readStreamLines, type MainlineProgress } from './mainline-stream';
+import { mainlineTools } from './mainline-tools';
 
 type StreamTool = { id: string; type: 'function'; function: { name: string; arguments: string } };
-const knownTools = new Set(['read', 'write', 'delete', 'show_text']);
+
+const knownTools = new Set(mainlineTools.map(({ function: definition }) => definition.name));
 
 async function* readEvents(response: IncomingMessage) {
   let bytes = 0;
@@ -43,7 +45,7 @@ function previewArguments(raw: string) {
     // A chunk can end with a brace before the arguments are complete.
   }
   const preview: Record<string, unknown> = {};
-  const fields = /(?:^\s*\{|,)\s*"(kind|key)"\s*:\s*("(?:[^"\\]|\\.)*")/g;
+  const fields = /(?:^\s*\{|,)\s*"(kind|key|id|personId)"\s*:\s*("(?:[^"\\]|\\.)*")/g;
   for (const [, field, encoded] of raw.slice(0, 1024).matchAll(fields)) {
     try {
       preview[field] = JSON.parse(encoded);
@@ -143,10 +145,12 @@ export async function readChatCompletionStream(response: IncomingMessage, report
         throw new ChatCompletionStreamError('模型返回的工具参数过长。');
       }
       const args = previewArguments(tool.function.arguments);
+      const key = tool.function.name === 'memory_read' ? args.id
+        : tool.function.name === 'memory_search' ? args.personId : args.key;
       const preview = {
         name: knownTools.has(tool.function.name) ? tool.function.name : '',
         kind: args.kind === 'draft' || args.kind === 'variable' ? args.kind : undefined,
-        key: typeof args.key === 'string' ? args.key.slice(0, 80) : undefined,
+        key: typeof key === 'string' ? key.slice(0, 80) : undefined,
       } as const;
       const received = tool.function.arguments.length;
       const fingerprint = JSON.stringify([preview, Math.floor(received / 64)]);

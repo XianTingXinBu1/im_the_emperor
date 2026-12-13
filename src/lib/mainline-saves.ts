@@ -1,5 +1,6 @@
 import { parseMainlineSummary, type MainlineTranscriptEntry } from './mainline-context';
 import { isRecord } from './mainline-protocol';
+import { adultCharacterAge, createMainlineMemory, isMainlineMemoryState, type PlayerInitialProfile } from './mainline-memory';
 import type { MainlineSessionState } from './mainline-session';
 import { maxNameLength, parseMainlineSettings, type MainlineSettings } from './mainline-settings';
 
@@ -20,8 +21,9 @@ export function chatHref(id: string, path = '/chat') {
   return `${path}?save=${encodeURIComponent(id)}`;
 }
 
-function validTurnState(state: MainlineSessionState, transcriptLength: number) {
+function validTurnState(state: MainlineSessionState, transcriptLength: number, settings: MainlineSettings) {
   return Array.isArray(state?.history) && Array.isArray(state.store?.drafts) && Array.isArray(state.store?.variables) &&
+    (state.store.memory === undefined || isMainlineMemoryState(state.store.memory, settings)) &&
     (state.summary === undefined || Boolean(parseMainlineSummary(state.summary))) &&
     (state.summaryEnd === undefined || (Number.isSafeInteger(state.summaryEnd) &&
       state.summaryEnd >= 0 && state.summaryEnd <= transcriptLength));
@@ -42,7 +44,7 @@ function readSave(id: string): MainlineSave | undefined {
     const save = JSON.parse(stored) as MainlineSave;
     const settings = parseMainlineSettings(save.settings);
     if (!settings || save.id !== id || !Number.isSafeInteger(save.revision) || !Number.isFinite(save.updatedAt) ||
-        !Array.isArray(save.transcript) || !validTurnState(save.session, save.transcript.length)) return;
+        !Array.isArray(save.transcript) || !validTurnState(save.session, save.transcript.length, settings)) return;
 
     const beforeTurn = save.session.beforeTurn;
     if (beforeTurn !== undefined) {
@@ -50,7 +52,7 @@ function readSave(id: string): MainlineSave | undefined {
       const reference = beforeTurn?.start?.reference;
       if (lastInput < 0 || beforeTurn?.transcriptIndex !== lastInput ||
           typeof beforeTurn.start?.input !== 'string' || beforeTurn.start.input !== save.transcript[lastInput].content ||
-          !validTurnState(beforeTurn.state, lastInput) ||
+          !validTurnState(beforeTurn.state, lastInput, settings) ||
           (reference !== undefined && (!reference || !Number.isSafeInteger(reference.textNumber) ||
             reference.textNumber < 1 || typeof reference.content !== 'string'))) {
         delete save.session.beforeTurn;
@@ -79,7 +81,11 @@ export function listMainlineSaves() {
   return saves.sort((a, b) => b.updatedAt - a.updatedAt);
 }
 
-export function createMainlineSave(settings: MainlineSettings) {
+export function createMainlineSave(settings: MainlineSettings, profile: PlayerInitialProfile = {}) {
+  const memory = createMainlineMemory(settings, profile);
+  if (settings.nsfw && (profile.age == null || profile.age < adultCharacterAge)) {
+    throw new Error(`启用 NSFW 前，请填写年满 ${adultCharacterAge} 岁的角色年龄。`);
+  }
   const bytes = crypto.getRandomValues(new Uint8Array(16));
   const id = Array.from(bytes, (byte) => byte.toString(16).padStart(2, '0')).join('');
   const save: MainlineSave = {
@@ -87,7 +93,7 @@ export function createMainlineSave(settings: MainlineSettings) {
     revision: 0,
     updatedAt: Date.now(),
     settings,
-    session: { store: { drafts: [], variables: [] }, history: [] },
+    session: { store: { drafts: [], variables: [], memory }, history: [] },
     transcript: [],
   };
   localStorage.setItem(prefix + id, JSON.stringify(save));
