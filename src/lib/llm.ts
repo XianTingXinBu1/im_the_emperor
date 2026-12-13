@@ -1,8 +1,9 @@
 export type LlmConnection = { baseUrl: string; apiKey: string };
-export type LlmConfig = LlmConnection & { model: string };
+export type LlmConfig = LlmConnection & { model: string; contextWindow: number };
 export type ChatMessage = { role: 'user' | 'assistant'; content: string };
 
-export const emptyLlmConfig: LlmConfig = { baseUrl: '', model: '', apiKey: '' };
+export const defaultContextWindow = 131_072;
+export const emptyLlmConfig: LlmConfig = { baseUrl: '', model: '', apiKey: '', contextWindow: defaultContextWindow };
 export const maxMessageLength = 12_000;
 export const maxHistoryMessages = 24;
 export const llmFieldLimits = { baseUrl: 2048, model: 256, apiKey: 4096 };
@@ -39,14 +40,21 @@ export function parseLlmConnection(input: unknown) {
   return { connection: { baseUrl: url.origin + basePath, apiKey: key } };
 }
 
+export function parseContextWindow(value: unknown): number | undefined {
+  const window = typeof value === 'string' && /^\d+$/.test(value.trim()) ? Number(value) : value;
+  if (typeof window === 'number' && Number.isSafeInteger(window) && window > 0) return window;
+}
+
 export function parseLlmConfig(input: unknown) {
   const result = parseLlmConnection(input);
   if (!result.connection) return { error: result.error };
 
-  const { model } = input as Partial<LlmConfig>;
+  const { model, contextWindow } = input as Partial<LlmConfig>;
   const modelId = typeof model === 'string' ? model.trim() : '';
   if (!modelId || modelId.length > llmFieldLimits.model) {
     return { error: '请填写有效的模型 ID。' };
   }
-  return { config: { ...result.connection, model: modelId } };
+  const window = contextWindow === undefined ? defaultContextWindow : parseContextWindow(contextWindow);
+  if (window === undefined) return { error: '上下文窗口须为大于零的整数（token）。' };
+  return { config: { ...result.connection, model: modelId, contextWindow: window } };
 }

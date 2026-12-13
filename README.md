@@ -29,6 +29,12 @@ npm run dev
 - `show_text` 将草稿快照追加到阅读区。配置最低字数后，发布前按 Unicode 字母和数字计数，字数不足会通过工具结果返回给模型。 [发布校验](src/lib/mainline-tools.ts#L64)
 - `localStorage` 持久化存档和回合进度，刷新后可重试未完成的回合。API Key 保存在当前标签页的 `sessionStorage`。 [存档](src/lib/mainline-saves.ts) · [回合](src/lib/mainline-session.ts)
 
+## 上下文压缩
+
+在「设置 → LLM 服务配置 → 上下文窗口」中填写模型支持的 token 数，默认 131,072（128K）。主线优先使用 Chat Completions 返回的 `usage.total_tokens`，也支持仅返回 `usage.prompt_tokens` 的服务。当用量达到窗口的 80%，且存在可压缩的旧回合时，下一次主线请求前会自动生成滚动摘要。服务缺少有效用量时跳过自动压缩。单次请求仍受游戏的消息数和体积上限约束。
+
+游戏用当前模型把较早的玩家输入和已发布正文合并进滚动摘要，保留最近的完整回合。摘要随存档保存，并随之后的主线请求发送给模型。阅读区保留完整记录，草稿和变量照常保存。已有存档在首次压缩时也会纳入更早的阅读记录。压缩会增加模型请求，失败时可用「重试」继续当前回合。 [上下文压缩](src/lib/mainline-context.ts)
+
 ## 运行配置
 
 模型代理默认连接公开的 HTTPS 地址（443 端口）。本机端点或自定义端口可在 `.env.local` 中通过 `LLM_TRUSTED_BASE_URLS` 指定，多个 API 基础地址用逗号分隔。重启服务后，在界面填入相同地址。 [代理实现](src/lib/llm-server.ts)

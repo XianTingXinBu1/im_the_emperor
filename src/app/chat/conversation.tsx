@@ -7,7 +7,7 @@ import { maxMessageLength } from '../../lib/llm';
 import { loadMainlineSave, saveMainlineProgress, type MainlineSave } from '../../lib/mainline-saves';
 import { MainlineSession } from '../../lib/mainline-session';
 import { usePreferences } from '../settings/preferences';
-import { requestMainline } from '../settings/llm-client';
+import { requestMainline, requestMainlineSummary } from '../settings/llm-client';
 import { ChatPauseMenu } from './pause-menu';
 import { CreateSave, SaveScreen } from './save-screen';
 import styles from './chat.module.css';
@@ -130,7 +130,12 @@ function Conversation({ save, visible }: { save: MainlineSave; visible: boolean 
     try {
       const notice = await session.run(
         playerInput,
-        (messages) => requestMainline(llm, messages, settings, controller.signal),
+        {
+          context: llm,
+          reply: (messages) => requestMainline(llm, messages, settings, controller.signal),
+          summarize: (summary, entries) => requestMainlineSummary(llm, summary, entries, controller.signal),
+          transcript: () => transcriptState.current,
+        },
         (published) => {
           const entries: MainlineSave['transcript'] = [];
           if (pendingInput !== undefined) {

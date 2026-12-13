@@ -1,5 +1,6 @@
 import { maxHistoryMessages, maxMessageLength, parseLlmConfig, parseLlmConnection, type ChatMessage } from '../../../lib/llm';
-import { completeChat, completeMainline, listModels, testMainline } from '../../../lib/llm-server';
+import { completeChat, completeMainline, listModels, summarizeMainline, testMainline } from '../../../lib/llm-server';
+import { parseMainlineSummary, parseMainlineSummarySource } from '../../../lib/mainline-context';
 import { parseMainlineMessages } from '../../../lib/mainline-protocol';
 import { parseMainlineSettings } from '../../../lib/mainline-settings';
 
@@ -64,8 +65,17 @@ export async function POST(request: Request) {
       if (!messages) return errorResponse('主线请求格式无效或超出长度限制。', 400);
       const settings = parseMainlineSettings(input.settings);
       if (!settings) return errorResponse('存档的创作设置无效。', 400);
-      const reply = await completeMainline(result.config, messages, settings, request.signal);
-      return Response.json({ reply });
+      const completion = await completeMainline(result.config, messages, settings, request.signal);
+      return Response.json(completion);
+    }
+    if (input.action === 'summarize-mainline') {
+      const entries = parseMainlineSummarySource(input.entries);
+      const summary = parseMainlineSummary(input.summary);
+      if (!entries || (input.summary !== undefined && !summary)) {
+        return errorResponse('上下文压缩请求格式无效或超出长度限制。', 400);
+      }
+      const updatedSummary = await summarizeMainline(result.config, summary, entries, request.signal);
+      return Response.json({ summary: updatedSummary });
     }
     if (input.action === 'test-mainline') {
       await testMainline(result.config, request.signal);

@@ -10,6 +10,7 @@ export function LlmSettings() {
   const { ready, llm, saveLlm } = usePreferences();
   const [edited, setEdited] = useState<typeof llm>();
   const draft = edited ?? llm;
+  const [windowInput, setWindowInput] = useState<string>();
   const [status, setStatus] = useState<{ text: string; error?: boolean }>();
   const [models, setModels] = useState<string[]>([]);
   const [pending, setPending] = useState<'models' | 'test' | null>(null);
@@ -17,7 +18,7 @@ export function LlmSettings() {
 
   useEffect(() => () => request.current?.abort(), []);
 
-  function update(field: keyof typeof draft, value: string) {
+  function update(field: 'baseUrl' | 'apiKey' | 'model', value: string) {
     setStatus(undefined);
     if (field !== 'model') setModels([]);
     setEdited((current) => {
@@ -79,7 +80,7 @@ export function LlmSettings() {
     event.preventDefault();
     if (request.current) return;
 
-    const result = parseLlmConfig(draft);
+    const result = parseLlmConfig({ ...draft, contextWindow: windowInput ?? draft.contextWindow });
     if (!result.config) {
       setStatus({ text: result.error, error: true });
       return;
@@ -89,6 +90,7 @@ export function LlmSettings() {
     if (submitter?.getAttribute('value') !== 'test') {
       const persisted = saveLlm(config);
       setEdited(undefined);
+      setWindowInput(undefined);
       setStatus({ text: persisted ? '配置已保存。' : '配置已应用。浏览器存储不可用，重新打开页面可能需要重新填写。' });
       return;
     }
@@ -155,6 +157,21 @@ export function LlmSettings() {
             </select>
           )}
         </div>
+        <label>
+          上下文窗口（token）
+          <input
+            type="text"
+            inputMode="numeric"
+            value={windowInput ?? draft.contextWindow}
+            onChange={(event) => {
+              setWindowInput(event.target.value);
+              setStatus(undefined);
+            }}
+            aria-describedby="llm-context-hint"
+            required
+          />
+        </label>
+        <p className={styles.hint} id="llm-context-hint">填写模型支持的上下文大小。API 返回的用量达到 80% 时，自动压缩旧回合。</p>
         <div className={styles.actions}>
           <button className={styles.primary} type="submit">保存配置</button>
           <button type="submit" value="test">测试连接</button>

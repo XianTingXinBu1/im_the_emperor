@@ -1,7 +1,19 @@
+import type { LlmConfig } from './llm';
+import { mainlineCompressionEnd, summarizeMainlineTurns, type MainlineTranscriptEntry } from './mainline-context';
 import { maxMainlineCalls, maxMainlineContext, maxMainlineMessages, type MainlineMessage, type MainlineReply } from './mainline-protocol';
 import { MainlineStore, type MainlineStoreState } from './mainline-tools';
 
-const maxHistoryTurns = 6;
+const compressionThreshold = 0.8;
+const summaryPrefix = '较早回合的剧情摘要：\n';
+
+type ContextUsage = Pick<LlmConfig, 'baseUrl' | 'model'> & { tokens: number };
+
+type MainlineRequests = {
+  context: Pick<LlmConfig, 'baseUrl' | 'model' | 'contextWindow'>;
+  reply: (messages: MainlineMessage[]) => Promise<{ reply: MainlineReply; contextTokens?: number }>;
+  summarize: (summary: string | undefined, entries: MainlineTranscriptEntry[]) => Promise<string>;
+  transcript: () => readonly MainlineTranscriptEntry[];
+};
 
 type Turn = {
   messages: MainlineMessage[];
@@ -13,6 +25,9 @@ type Turn = {
 export type MainlineSessionState = {
   store: MainlineStoreState;
   history: MainlineMessage[][];
+  summary?: string;
+  summaryEnd?: number;
+  usage?: ContextUsage;
   turn?: Turn;
 };
 
@@ -20,19 +35,40 @@ function fitsContext(messages: MainlineMessage[]) {
   return messages.length <= maxMainlineMessages && JSON.stringify(messages).length <= maxMainlineContext;
 }
 
+function fittingHistoryStart(history: MainlineMessage[][], tail: MainlineMessage[]) {
+  let start = history.length;
+  let messages = tail;
+  while (start > 0) {
+    const candidate = [...history[start - 1], ...messages];
+    if (!fitsContext(candidate)) break;
+    messages = candidate;
+    start--;
+  }
+  return start;
+}
+
 export class MainlineSession {
   private readonly store: MainlineStore;
   private history: MainlineMessage[][];
+  private summary?: string;
+  private summaryEnd: number;
+  private usage?: ContextUsage;
   private turn?: Turn;
 
   constructor(minLength: number | null, state: MainlineSessionState) {
     this.store = new MainlineStore(minLength, state.store);
     this.history = state.history;
+    this.summary = state.summary;
+    this.summaryEnd = state.summaryEnd ?? 0;
+    this.usage = state.usage;
     this.turn = state.turn;
   }
 
   snapshot(): MainlineSessionState {
-    return { store: this.store.snapshot(), history: this.history, turn: this.turn };
+    return {
+      store: this.store.snapshot(), history: this.history, summary: this.summary, summaryEnd: this.summaryEnd,
+      usage: this.usage, turn: this.turn,
+    };
   }
 
   get canRetry() {
@@ -41,13 +77,14 @@ export class MainlineSession {
 
   private closeTurn() {
     if (!this.turn) return;
-    this.history = [...this.history, this.turn.messages].slice(-maxHistoryTurns);
+    const history = [...this.history, this.turn.messages];
+    this.history = history.slice(fittingHistoryStart(history, []));
     this.turn = undefined;
   }
 
   async run(
     input: string | undefined,
-    request: (messages: MainlineMessage[]) => Promise<MainlineReply>,
+    requests: MainlineRequests,
     checkpoint: (published: string[]) => void,
     signal: AbortSignal,
   ): Promise<string | undefined> {
@@ -74,15 +111,32 @@ export class MainlineSession {
         checkpoint([]);
         return '本轮上下文已达上限，可以发送新输入继续。';
       }
-      let messages = current;
-      for (let i = this.history.length - 1; i >= 0; i--) {
-        const candidate = [...this.history[i], ...messages];
-        if (!fitsContext(candidate)) break;
-        messages = candidate;
+      const { baseUrl, model, contextWindow } = requests.context;
+      if (this.usage?.baseUrl === baseUrl && this.usage.model === model &&
+          this.usage.tokens >= contextWindow * compressionThreshold) {
+        const transcript = requests.transcript();
+        const retainedTurns = Math.floor(this.history.length / 2);
+        const end = mainlineCompressionEnd(transcript, retainedTurns);
+        if (end > this.summaryEnd) {
+          const summary = await summarizeMainlineTurns(
+            transcript.slice(this.summaryEnd, end), this.summary, requests.summarize, signal,
+          );
+          if (signal.aborted) return;
+          this.summary = summary;
+          this.summaryEnd = end;
+          this.history = this.history.slice(this.history.length - retainedTurns);
+          this.usage = undefined;
+          checkpoint([]);
+        }
       }
 
-      const reply = await request(messages);
+      const summary: MainlineMessage[] = this.summary ? [{ role: 'user', content: summaryPrefix + this.summary }] : [];
+      if (!fitsContext([...summary, ...current])) summary.length = 0;
+      const start = fittingHistoryStart(this.history, [...summary, ...current]);
+      const messages = [...summary, ...this.history.slice(start).flat(), ...current];
+      const { reply, contextTokens } = await requests.reply(messages);
       if (signal.aborted) return;
+      this.usage = contextTokens === undefined ? undefined : { baseUrl, model, tokens: contextTokens };
       const calls = reply.tool_calls ?? [];
       if (turn.toolCount + calls.length > maxMainlineCalls) {
         this.closeTurn();

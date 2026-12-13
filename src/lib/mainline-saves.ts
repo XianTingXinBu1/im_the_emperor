@@ -1,8 +1,7 @@
+import { parseMainlineSummary, type MainlineTranscriptEntry } from './mainline-context';
 import { isRecord } from './mainline-protocol';
 import type { MainlineSessionState } from './mainline-session';
 import { parseMainlineSettings, type MainlineSettings } from './mainline-settings';
-
-type TranscriptEntry = { kind: 'player' | 'text'; content: string };
 
 export type MainlineSave = {
   id: string;
@@ -10,7 +9,7 @@ export type MainlineSave = {
   updatedAt: number;
   settings: MainlineSettings;
   session: MainlineSessionState;
-  transcript: TranscriptEntry[];
+  transcript: MainlineTranscriptEntry[];
 };
 
 const prefix = 'im-the-emperor.save.';
@@ -30,6 +29,9 @@ function readSave(id: string): MainlineSave | undefined {
     const settings = parseMainlineSettings(save.settings);
     if (!settings || save.id !== id || !Number.isSafeInteger(save.revision) || !Number.isFinite(save.updatedAt) ||
         !Array.isArray(save.transcript) || !Array.isArray(save.session.history) ||
+        (save.session.summary !== undefined && !parseMainlineSummary(save.session.summary)) ||
+        (save.session.summaryEnd !== undefined && (!Number.isSafeInteger(save.session.summaryEnd) ||
+          save.session.summaryEnd < 0 || save.session.summaryEnd > save.transcript.length)) ||
         !Array.isArray(save.session.store.drafts) || !Array.isArray(save.session.store.variables)) return;
     return { ...save, settings };
   } catch {

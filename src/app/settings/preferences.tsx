@@ -1,7 +1,7 @@
 'use client';
 
 import { createContext, useContext, useEffect, useState, type ReactNode } from 'react';
-import { emptyLlmConfig, type LlmConfig } from '../../lib/llm';
+import { emptyLlmConfig, parseContextWindow, type LlmConfig } from '../../lib/llm';
 
 const textSizeKey = 'im-the-emperor.chat-text-size';
 const llmConfigKey = 'im-the-emperor.llm-config';
@@ -30,6 +30,7 @@ export function PreferencesProvider({ children }: { children: ReactNode }) {
       if (typeof saved?.baseUrl === 'string' && typeof saved?.model === 'string') {
         config.baseUrl = saved.baseUrl;
         config.model = saved.model;
+        config.contextWindow = parseContextWindow(saved.contextWindow) ?? config.contextWindow;
       }
     } catch {
       // Use the defaults if storage is unavailable or the stored config is invalid.
@@ -59,10 +60,10 @@ export function PreferencesProvider({ children }: { children: ReactNode }) {
 
   function saveLlm(config: LlmConfig) {
     setLlm(config);
-    const { baseUrl, model, apiKey } = config;
+    const { baseUrl, model, apiKey, contextWindow } = config;
     let persisted = true;
     try {
-      localStorage.setItem(llmConfigKey, JSON.stringify({ baseUrl, model }));
+      localStorage.setItem(llmConfigKey, JSON.stringify({ baseUrl, model, contextWindow }));
     } catch {
       persisted = false;
     }

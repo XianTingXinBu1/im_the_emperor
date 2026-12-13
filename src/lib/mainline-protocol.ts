@@ -22,6 +22,10 @@ export function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value);
 }
 
+export function parseContextTokens(value: unknown): number | undefined {
+  if (typeof value === 'number' && Number.isSafeInteger(value) && value >= 0) return value;
+}
+
 export function parseMainlineReply(value: unknown): MainlineReply | undefined {
   if (!isRecord(value) || value.role !== 'assistant') return;
   const { content, tool_calls: calls } = value;
