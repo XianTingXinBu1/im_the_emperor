@@ -2,8 +2,9 @@
 
 import Link from 'next/link';
 import { useSearchParams, useSelectedLayoutSegment } from 'next/navigation';
-import { Fragment, useEffect, useRef, useState, type FormEvent } from 'react';
+import { Fragment, useEffect, useRef, useState, type CSSProperties, type FormEvent } from 'react';
 import { maxMessageLength } from '../../lib/llm';
+import { parseContextTokens } from '../../lib/mainline-protocol';
 import { loadMainlineSave, saveMainlineProgress, type MainlineSave } from '../../lib/mainline-saves';
 import { MainlineSession, type MainlineInput } from '../../lib/mainline-session';
 import type { MainlineMetrics } from '../../lib/mainline-stream';
@@ -125,6 +126,32 @@ function StoryMetrics({ metrics }: { metrics?: MainlineMetrics }) {
   );
 }
 
+function ContextWindowUsage({ tokens, limit }: { tokens?: number; limit: number }) {
+  const used = (tokens ?? 0) / limit;
+  const overLimit = used > 1;
+  const percentage = tokens === undefined ? '—' : overLimit ? '>100%' : `${Math.round(used * 100)}%`;
+  const details = tokens === undefined ? undefined :
+    `${percentage}（${tokens.toLocaleString('zh-CN')} / ${limit.toLocaleString('zh-CN')} token）`;
+  const label = '上下文窗口用量';
+  const title = details === undefined ? `${label}暂无数据` : `${label} ${details}`;
+
+  return (
+    <span
+      className={styles.contextUsage}
+      data-over-limit={overLimit}
+      style={{ '--context-fill': `${Math.min(used, 1) * 100}%` } as CSSProperties}
+      role={tokens === undefined ? 'img' : 'meter'}
+      aria-label={tokens === undefined ? title : label}
+      aria-valuemax={tokens === undefined ? undefined : limit}
+      aria-valuenow={tokens === undefined ? undefined : Math.min(tokens, limit)}
+      aria-valuetext={details}
+      title={title}
+    >
+      {percentage}
+    </span>
+  );
+}
+
 type RetryTarget = { index: number; number?: number };
 
 function Conversation({ save, visible }: { save: MainlineSave; visible: boolean }) {
@@ -139,6 +166,7 @@ function Conversation({ save, visible }: { save: MainlineSave; visible: boolean 
   const transcriptState = useRef(save.transcript);
   const revision = useRef(save.revision);
   const [session] = useState(() => new MainlineSession(settings.minLength, save.session));
+  const [contextUsage, setContextUsage] = useState(save.session.usage);
   const [waiting, setWaiting] = useState(false);
   const [activities, setActivities] = useState<Partial<Record<number, TurnActivity>>>({});
   const [error, setError] = useState(() => session.canRetry ? '上一轮尚未结束，可以重试继续。' : '');
@@ -238,11 +266,13 @@ function Conversation({ save, visible }: { save: MainlineSave; visible: boolean 
             transcriptState.current = [...transcriptState.current, ...entries];
           }
           if (entries.length || change) setTranscriptEntries(transcriptState.current);
+          const sessionState = session.snapshot();
+          setContextUsage(sessionState.usage);
           try {
             revision.current = saveMainlineProgress({
               ...save,
               revision: revision.current,
-              session: session.snapshot(),
+              session: sessionState,
               transcript: transcriptState.current,
             });
             setSaveError('');
@@ -316,13 +346,16 @@ function Conversation({ save, visible }: { save: MainlineSave; visible: boolean 
     );
   }
 
+  const contextTokens = ready && configured && contextUsage?.baseUrl === llm.baseUrl && contextUsage.model === llm.model
+    ? parseContextTokens(contextUsage.tokens)
+    : undefined;
   let textNumber = 0;
 
   return (
     <main ref={screen} className={styles.screen} data-large-text={size === 'large'} hidden={!visible}>
       <header className={styles.header}>
-        <span className={styles.saveTitle}>{settings.countryName} · {settings.userName}</span>
         {visible && <ChatPauseMenu saveId={id} />}
+        <ContextWindowUsage tokens={contextTokens} limit={llm.contextWindow} />
       </header>
       <div
         className={styles.transcript}
