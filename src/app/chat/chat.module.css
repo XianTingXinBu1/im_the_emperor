@@ -90,7 +90,7 @@
   white-space: pre-wrap;
 }
 
-.messages li[data-role='assistant'] { justify-self: start; background: #29231d; }
+.messages li[data-kind='text'] { justify-self: start; background: #29231d; }
 .speaker { display: block; margin-bottom: 2px; color: var(--muted); font-size: 0.75em; }
 .screen[data-large-text='true'] { --message-size: 20px; }
 

@@ -1,5 +1,6 @@
 import { maxHistoryMessages, maxMessageLength, parseLlmConfig, parseLlmConnection, type ChatMessage } from '../../../lib/llm';
-import { completeChat, listModels } from '../../../lib/llm-server';
+import { completeChat, completeMainline, listModels, testMainline } from '../../../lib/llm-server';
+import { parseMainlineMessages } from '../../../lib/mainline-protocol';
 
 export const runtime = 'nodejs';
 
@@ -56,6 +57,17 @@ export async function POST(request: Request) {
 
     const result = parseLlmConfig(input?.config);
     if (!result.config) return errorResponse(result.error, 400);
+
+    if (input.action === 'mainline') {
+      const messages = parseMainlineMessages(input.messages);
+      if (!messages) return errorResponse('主线请求格式无效或超出长度限制。', 400);
+      const reply = await completeMainline(result.config, messages, request.signal);
+      return Response.json({ reply });
+    }
+    if (input.action === 'test-mainline') {
+      await testMainline(result.config, request.signal);
+      return Response.json({ ok: true });
+    }
 
     const messages: unknown = input?.messages;
     if (messages !== null && (!Array.isArray(messages) || messages.length > maxHistoryMessages ||

@@ -1,6 +1,8 @@
-import type { ChatMessage, LlmConfig, LlmConnection } from '../../lib/llm';
+import type { LlmConfig, LlmConnection } from '../../lib/llm';
+import { parseMainlineReply, type MainlineMessage } from '../../lib/mainline-protocol';
 
-type LlmRequest = { config: LlmConfig; messages: ChatMessage[] | null }
+type LlmRequest = { action: 'mainline'; config: LlmConfig; messages: MainlineMessage[] }
+  | { action: 'test-mainline'; config: LlmConfig }
   | { action: 'list-models'; config: LlmConnection };
 
 async function requestLlm(payload: LlmRequest, signal: AbortSignal) {
@@ -16,17 +18,23 @@ async function requestLlm(payload: LlmRequest, signal: AbortSignal) {
     throw new Error('暂时无法连接游戏服务，请重试。');
   }
 
-  const result: { reply?: unknown; models?: unknown; error?: unknown } | null = await response.json().catch(() => null);
+  const result: { reply?: unknown; models?: unknown; ok?: unknown; error?: unknown } | null = await response.json().catch(() => null);
   if (!response.ok || !result) {
     throw new Error(typeof result?.error === 'string' ? result.error : '游戏服务未返回有效的响应。');
   }
   return result;
 }
 
-export async function requestCompletion(config: LlmConfig, messages: ChatMessage[] | null, signal: AbortSignal) {
-  const { reply } = await requestLlm({ config, messages }, signal);
-  if (typeof reply !== 'string') throw new Error('游戏服务未返回有效的回复。');
+export async function requestMainline(config: LlmConfig, messages: MainlineMessage[], signal: AbortSignal) {
+  const result = await requestLlm({ action: 'mainline', config, messages }, signal);
+  const reply = parseMainlineReply(result.reply);
+  if (!reply) throw new Error('游戏服务未返回有效的主线响应。');
   return reply;
+}
+
+export async function testMainlineConnection(config: LlmConfig, signal: AbortSignal) {
+  const { ok } = await requestLlm({ action: 'test-mainline', config }, signal);
+  if (ok !== true) throw new Error('游戏服务未返回有效的测试结果。');
 }
 
 export async function requestModels(config: LlmConnection, signal: AbortSignal) {

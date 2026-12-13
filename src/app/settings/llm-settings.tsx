@@ -2,7 +2,7 @@
 
 import { useEffect, useRef, useState, type FormEvent } from 'react';
 import { llmFieldLimits, parseLlmConfig, parseLlmConnection, parseUrl } from '../../lib/llm';
-import { requestCompletion, requestModels } from './llm-client';
+import { requestModels, testMainlineConnection } from './llm-client';
 import { usePreferences } from './preferences';
 import styles from './settings.module.css';
 
@@ -94,8 +94,8 @@ export function LlmSettings() {
     }
 
     void runRequest('test', '正在测试连接…', async (signal) => {
-      await requestCompletion(config, null, signal);
-      return { text: '连接成功，模型已返回回复。' };
+      await testMainlineConnection(config, signal);
+      return { text: '连接成功，模型已返回工具调用。' };
     });
   }
 

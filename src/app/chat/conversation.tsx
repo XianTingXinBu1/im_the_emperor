@@ -2,18 +2,26 @@
 
 import { useSelectedLayoutSegment } from 'next/navigation';
 import { useEffect, useRef, useState, type FormEvent } from 'react';
-import { maxHistoryMessages, maxMessageLength, type ChatMessage } from '../../lib/llm';
+import { maxMessageLength } from '../../lib/llm';
+import { MainlineSession } from '../../lib/mainline-session';
 import { usePreferences } from '../settings/preferences';
-import { requestCompletion } from '../settings/llm-client';
+import { requestMainline } from '../settings/llm-client';
 import { ChatPauseMenu } from './pause-menu';
 import styles from './chat.module.css';
 
+type TranscriptEntry = { kind: 'player' | 'text'; content: string };
+
 export function ChatConversation() {
+  const preferences = usePreferences();
+  return <Conversation key={preferences.llm.baseUrl} {...preferences} />;
+}
+
+function Conversation({ ready, size, llm }: Pick<ReturnType<typeof usePreferences>, 'ready' | 'size' | 'llm'>) {
   const visible = useSelectedLayoutSegment() === null;
-  const { ready, size, llm } = usePreferences();
   const configured = Boolean(llm.baseUrl && llm.model);
   const [draft, setDraft] = useState('');
-  const [messages, setMessages] = useState<ChatMessage[]>([]);
+  const [transcriptEntries, setTranscriptEntries] = useState<TranscriptEntry[]>([]);
+  const [session] = useState(() => new MainlineSession());
   const [waiting, setWaiting] = useState(false);
   const [error, setError] = useState('');
   const request = useRef<AbortController | null>(null);
@@ -63,27 +71,26 @@ export function ChatConversation() {
   useEffect(() => {
     const log = transcript.current;
     if (visible && log && followLatest.current) log.scrollTop = log.scrollHeight;
-  }, [messages, size, visible]);
+  }, [transcriptEntries, size, visible]);
 
-  async function getReply(history: ChatMessage[]) {
-    if (request.current) return;
+  async function runMainline(playerInput?: string) {
+    if (request.current || !configured) return;
 
     const controller = new AbortController();
     request.current = controller;
     setWaiting(true);
     setError('');
     try {
-      const recent = history.slice(-maxHistoryMessages).map(({ role, content }) => ({
-        role,
-        content: content.slice(0, maxMessageLength),
-      }));
-      const reply = await requestCompletion(llm, recent, controller.signal);
-      if (!controller.signal.aborted) {
-        setMessages((previous) => [...previous, { role: 'assistant', content: reply }]);
-      }
+      const notice = await session.run(
+        playerInput,
+        (messages) => requestMainline(llm, messages, controller.signal),
+        (content) => setTranscriptEntries((entries) => [...entries, { kind: 'text', content }]),
+        controller.signal,
+      );
+      if (notice && !controller.signal.aborted) setError(notice);
     } catch (reason) {
       if (!controller.signal.aborted) {
-        setError(reason instanceof Error ? reason.message : '未能获得模型回复，请重试。');
+        setError(reason instanceof Error ? reason.message : '主线运行中断，请重试。');
       }
     } finally {
       request.current = null;
@@ -94,15 +101,13 @@ export function ChatConversation() {
   function sendMessage(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     const text = draft.trim();
-    if (!text || !ready || request.current) return;
+    if (!text || !ready || !configured || request.current) return;
 
     followLatest.current = true;
-    const history: ChatMessage[] = [...messages, { role: 'user', content: text }];
-    setMessages(history);
+    setTranscriptEntries((entries) => [...entries, { kind: 'player', content: text }]);
     setDraft('');
-    setError('');
     input.current?.focus({ preventScroll: true });
-    if (configured) void getReply(history);
+    void runMainline(text);
   }
 
   return (
@@ -114,7 +119,7 @@ export function ChatConversation() {
         className={styles.transcript}
         ref={transcript}
         role="log"
-        aria-label="聊天记录"
+        aria-label="玩家输入与正文"
         tabIndex={0}
         onScroll={(event) => {
           const log = event.currentTarget;
@@ -122,9 +127,9 @@ export function ChatConversation() {
         }}
       >
         <ol className={styles.messages}>
-          {messages.map(({ role, content }, index) => (
-            <li key={index} data-role={role}>
-              <span className={styles.speaker}>{role === 'assistant' ? '模型' : '你'}</span>
+          {transcriptEntries.map(({ kind, content }, index) => (
+            <li key={index} data-kind={kind}>
+              <span className={styles.speaker}>{kind === 'text' ? '正文' : '你'}</span>
               {content}
             </li>
           ))}
@@ -133,10 +138,10 @@ export function ChatConversation() {
       <form className={styles.composer} onSubmit={sendMessage}>
         <div className={styles.feedback} hidden={!ready || (configured && !waiting && !error)}>
           <span role="status" data-error={Boolean(error)}>
-            {waiting ? '等待模型回复…' : error || (!configured && '配置 LLM 服务后可收到模型回复。')}
+            {waiting ? '主线运行中…' : error || (!configured && '请先在设置中配置支持工具调用的模型。')}
           </span>
-          {error && configured && (
-            <button type="button" onClick={() => void getReply(messages)}>重试</button>
+          {error && configured && session.canRetry && (
+            <button type="button" onClick={() => void runMainline()}>重试</button>
           )}
         </div>
         <div className={styles.inputBox}>
@@ -154,7 +159,7 @@ export function ChatConversation() {
             className={`${styles.iconButton} ${styles.send}`}
             aria-label="发送"
             title="发送"
-            disabled={!ready || waiting || !draft.trim()}
+            disabled={!ready || !configured || waiting || !draft.trim()}
             onPointerDown={(event) => {
               if (event.button === 0 && document.activeElement === input.current) event.preventDefault();
             }}
