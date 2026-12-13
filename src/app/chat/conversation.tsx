@@ -3,6 +3,7 @@
 import { useSearchParams, useSelectedLayoutSegment } from 'next/navigation';
 import { Fragment, useEffect, useRef, useState, type CSSProperties, type FormEvent } from 'react';
 import { maxMessageLength } from '../../lib/llm';
+import { createMainlineMemory } from '../../lib/mainline-memory';
 import { parseContextTokens } from '../../lib/mainline-protocol';
 import { loadMainlineSave, saveMainlineProgress, type MainlineSave } from '../../lib/mainline-saves';
 import { MainlineSession, type MainlineInput } from '../../lib/mainline-session';
@@ -11,6 +12,7 @@ import { usePreferences } from '../settings/preferences';
 import { requestMainline, requestMainlineSummary } from '../settings/llm-client';
 import { ModelActivity, updateTurnActivity, type TurnActivity } from './model-activity';
 import { ChatPauseMenu } from './pause-menu';
+import { RelationshipMap } from './relationship-map';
 import { CreateSave, SaveScreen } from './save-screen';
 import { useTranscriptScroll } from './use-transcript-scroll';
 import styles from './chat.module.css';
@@ -163,6 +165,7 @@ function Conversation({ save, visible }: { save: MainlineSave; visible: boolean 
   const revision = useRef(save.revision);
   const [session] = useState(() => new MainlineSession(settings, save.session));
   const [contextUsage, setContextUsage] = useState(save.session.usage);
+  const [memory, setMemory] = useState(() => save.session.store.memory ?? createMainlineMemory(settings));
   const [waiting, setWaiting] = useState(false);
   const [activities, setActivities] = useState<Partial<Record<number, TurnActivity>>>({});
   const [error, setError] = useState(() => session.canRetry ? '上一轮尚未结束，可以重试继续。' : '');
@@ -264,6 +267,7 @@ function Conversation({ save, visible }: { save: MainlineSave; visible: boolean 
           if (entries.length || change) setTranscriptEntries(transcriptState.current);
           const sessionState = session.snapshot();
           setContextUsage(sessionState.usage);
+          if (sessionState.store.memory) setMemory(sessionState.store.memory);
           try {
             revision.current = await saveMainlineProgress({
               ...save,
@@ -350,7 +354,12 @@ function Conversation({ save, visible }: { save: MainlineSave; visible: boolean 
   return (
     <main ref={screen} className={styles.screen} data-large-text={size === 'large'} hidden={!visible}>
       <header className={styles.header}>
-        {visible && <ChatPauseMenu saveId={id} />}
+        {visible && (
+          <>
+            <ChatPauseMenu saveId={id} />
+            <RelationshipMap memory={memory} />
+          </>
+        )}
         <ContextWindowUsage tokens={contextTokens} limit={llm.contextWindow} />
       </header>
       <div

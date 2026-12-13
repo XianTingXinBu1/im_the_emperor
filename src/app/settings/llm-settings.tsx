@@ -127,7 +127,7 @@ export function LlmSettings() {
             autoComplete="off"
           />
         </label>
-        <p className={styles.hint} id="llm-key-hint">需要鉴权时请填写。密钥仅保存在当前标签页的会话中。</p>
+        <p className={styles.hint} id="llm-key-hint">需要鉴权时请填写。点击「保存配置」后，密钥会保存在当前浏览器。清空密钥后再次保存即可移除。</p>
         <div className={styles.modelPicker}>
           <div className={styles.modelRow}>
             <label>

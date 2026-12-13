@@ -1,11 +1,10 @@
 'use client';
 
 import { createContext, useContext, useEffect, useState, type ReactNode } from 'react';
-import { emptyLlmConfig, parseContextWindow, type LlmConfig } from '../../lib/llm';
+import { emptyLlmConfig, type LlmConfig } from '../../lib/llm';
+import { loadLlmPreferences, saveLlmPreferences } from '../../lib/llm-preferences';
 
 const textSizeKey = 'im-the-emperor.chat-text-size';
-const llmConfigKey = 'im-the-emperor.llm-config';
-const llmKeyKey = 'im-the-emperor.llm-api-key';
 
 type TextSize = 'standard' | 'large';
 
@@ -23,29 +22,12 @@ export function PreferencesProvider({ children }: { children: ReactNode }) {
   const [llm, setLlm] = useState(emptyLlmConfig);
 
   useEffect(() => {
-    const config = { ...emptyLlmConfig };
     try {
       setSize(localStorage.getItem(textSizeKey) === 'large' ? 'large' : 'standard');
-      const saved = JSON.parse(localStorage.getItem(llmConfigKey) ?? 'null');
-      if (typeof saved?.baseUrl === 'string' && typeof saved?.model === 'string') {
-        config.baseUrl = saved.baseUrl;
-        config.model = saved.model;
-        config.contextWindow = parseContextWindow(saved.contextWindow) ?? config.contextWindow;
-      }
     } catch {
-      // Use the defaults if storage is unavailable or the stored config is invalid.
+      // Keep the default size when storage is unavailable.
     }
-
-    try {
-      const saved = JSON.parse(sessionStorage.getItem(llmKeyKey) ?? 'null');
-      if (saved?.baseUrl === config.baseUrl && typeof saved.apiKey === 'string') {
-        config.apiKey = saved.apiKey;
-      }
-    } catch {
-      // The player can enter a key for the current page session.
-    }
-
-    setLlm(config);
+    setLlm(loadLlmPreferences());
     setReady(true);
   }, []);
 
@@ -60,20 +42,7 @@ export function PreferencesProvider({ children }: { children: ReactNode }) {
 
   function saveLlm(config: LlmConfig) {
     setLlm(config);
-    const { baseUrl, model, apiKey, contextWindow } = config;
-    let persisted = true;
-    try {
-      localStorage.setItem(llmConfigKey, JSON.stringify({ baseUrl, model, contextWindow }));
-    } catch {
-      persisted = false;
-    }
-    try {
-      if (apiKey) sessionStorage.setItem(llmKeyKey, JSON.stringify({ baseUrl, apiKey }));
-      else sessionStorage.removeItem(llmKeyKey);
-    } catch {
-      persisted = false;
-    }
-    return persisted;
+    return saveLlmPreferences(config);
   }
 
   return (
