@@ -33,6 +33,13 @@ export type MainlineStoreState = {
   variables: [string, string][];
 };
 
+export type MainlineToolActivity = {
+  name: string;
+  kind?: 'draft' | 'variable';
+  key?: string;
+  error?: string;
+};
+
 export class MainlineStore {
   private readonly drafts: Map<string, string>;
   private readonly variables: Map<string, string>;
@@ -50,18 +57,30 @@ export class MainlineStore {
     return { drafts: [...this.drafts.keys()], variables: [...this.variables.keys()] };
   }
 
-  execute(call: MainlineCall, showText: (content: string) => void) {
+  execute(call: MainlineCall, showText: (content: string) => void, report?: (activity: MainlineToolActivity) => void) {
+    const { name } = call.function;
     let args: unknown;
     try {
       args = JSON.parse(call.function.arguments);
     } catch {
-      return { ok: false, error: '工具参数须为有效 JSON。' };
+      const error = '工具参数须为有效 JSON。';
+      report?.({ name, error });
+      return { ok: false, error };
     }
     if (!isRecord(args) || typeof args.key !== 'string' || !args.key.trim() || args.key.length > maxKeyLength) {
-      return { ok: false, error: '请提供有效的草稿 ID 或变量名称。' };
+      const error = '请提供有效的草稿 ID 或变量名称。';
+      report?.({ name, error });
+      return { ok: false, error };
     }
-    const id = args.key;
-    if (call.function.name === 'show_text') {
+
+    const kind = name === 'show_text' ? 'draft' : args.kind;
+    const result = this.applyTool(name, args.key, kind, args.value, showText);
+    report?.({ name, key: args.key, kind: kind === 'draft' || kind === 'variable' ? kind : undefined, error: result.error });
+    return result;
+  }
+
+  private applyTool(name: string, id: string, kind: unknown, value: unknown, showText: (content: string) => void) {
+    if (name === 'show_text') {
       const content = this.drafts.get(id);
       if (!content?.trim()) return { ok: false, error: '草稿不存在或没有可显示的正文。' };
       if (this.minLength !== null) {
@@ -81,25 +100,24 @@ export class MainlineStore {
       return { ok: true, draftId: id };
     }
 
-    if (args.kind !== 'draft' && args.kind !== 'variable') {
+    if (kind !== 'draft' && kind !== 'variable') {
       return { ok: false, error: 'kind 须为 draft 或 variable。' };
     }
-    const entries = args.kind === 'draft' ? this.drafts : this.variables;
-    switch (call.function.name) {
+    const entries = kind === 'draft' ? this.drafts : this.variables;
+    switch (name) {
       case 'read': {
-        const value = entries.get(id);
-        if (value === undefined) return { ok: false, error: '指定的记录不存在。' };
-        return { ok: true, value: args.kind === 'draft' ? value : JSON.parse(value) };
+        const stored = entries.get(id);
+        if (stored === undefined) return { ok: false, error: '指定的记录不存在。' };
+        return { ok: true, value: kind === 'draft' ? stored : JSON.parse(stored) };
       }
       case 'write': {
-        const { value } = args;
         if (typeof value !== 'string' || value.length > maxMessageLength) {
           return { ok: false, error: `value 须为不超过 ${maxMessageLength} 个字符的字符串。` };
         }
         if (!entries.has(id) && entries.size >= maxEntries) {
           return { ok: false, error: '记录数量已达上限，请先删除一项。' };
         }
-        if (args.kind === 'variable') {
+        if (kind === 'variable') {
           try {
             JSON.parse(value);
           } catch {

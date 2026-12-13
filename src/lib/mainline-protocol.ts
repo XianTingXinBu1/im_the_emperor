@@ -12,6 +12,8 @@ export type MainlineReply = {
   role: 'assistant';
   content: string | null;
   tool_calls?: MainlineCall[];
+  reasoning_content?: string;
+  reasoning_details?: Record<string, unknown>[];
 };
 
 export type MainlineMessage = MainlineReply
@@ -30,7 +32,13 @@ export function parseMainlineReply(value: unknown): MainlineReply | undefined {
   if (!isRecord(value) || value.role !== 'assistant') return;
   const { content, tool_calls: calls } = value;
   if (content != null && typeof content !== 'string') return;
-  if (calls == null) return { role: 'assistant', content: content ?? null };
+  const reply: MainlineReply = { role: 'assistant', content: content ?? null };
+  // Preserve provider reasoning data that may need to be sent back with tool results.
+  if (typeof value.reasoning_content === 'string') reply.reasoning_content = value.reasoning_content;
+  if (Array.isArray(value.reasoning_details) && value.reasoning_details.every(isRecord)) {
+    reply.reasoning_details = value.reasoning_details;
+  }
+  if (calls == null) return reply;
   if (!Array.isArray(calls) || calls.length > maxMainlineCalls) return;
 
   const toolCalls: MainlineCall[] = [];
@@ -44,7 +52,34 @@ export function parseMainlineReply(value: unknown): MainlineReply | undefined {
     ids.add(call.id);
     toolCalls.push({ id: call.id, type: 'function', function: { name, arguments: args } });
   }
-  return { role: 'assistant', content: content ?? null, tool_calls: toolCalls };
+  return { ...reply, tool_calls: toolCalls };
+}
+
+export function parseReasoningText(value: unknown) {
+  if (typeof value === 'string') return value.trim() || undefined;
+}
+
+export function readMainlineReasoning(message: unknown): string | undefined {
+  if (!isRecord(message)) return;
+
+  const text = parseReasoningText(message.reasoning_content) ?? parseReasoningText(message.reasoning);
+  if (text) return text;
+
+  if (Array.isArray(message.reasoning_details)) {
+    const details = message.reasoning_details.flatMap((item: unknown) => {
+      if (!isRecord(item)) return [];
+      if (item.type === 'reasoning.text') return [parseReasoningText(item.text)];
+      if (item.type === 'reasoning.summary') return [parseReasoningText(item.summary)];
+      return [];
+    });
+    const reasoning = details.filter(Boolean).join('\n\n');
+    if (reasoning) return reasoning;
+  }
+
+  if (typeof message.content === 'string') {
+    const think = /^\s*<think>([\s\S]*?)<\/think>/i.exec(message.content);
+    return parseReasoningText(think?.[1]);
+  }
 }
 
 export function parseMainlineMessages(value: unknown): MainlineMessage[] | undefined {

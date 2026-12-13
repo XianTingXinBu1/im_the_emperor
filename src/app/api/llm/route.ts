@@ -3,6 +3,7 @@ import { completeChat, completeMainline, listModels, summarizeMainline, testMain
 import { parseMainlineSummary, parseMainlineSummarySource } from '../../../lib/mainline-context';
 import { parseMainlineMessages } from '../../../lib/mainline-protocol';
 import { parseMainlineSettings } from '../../../lib/mainline-settings';
+import type { MainlineStreamEvent } from '../../../lib/mainline-stream';
 
 export const runtime = 'nodejs';
 
@@ -65,8 +66,35 @@ export async function POST(request: Request) {
       if (!messages) return errorResponse('主线请求格式无效或超出长度限制。', 400);
       const settings = parseMainlineSettings(input.settings);
       if (!settings) return errorResponse('存档的创作设置无效。', 400);
-      const completion = await completeMainline(result.config, messages, settings, request.signal);
-      return Response.json(completion);
+      const config = result.config;
+      if (input.stream !== true) {
+        return Response.json(await completeMainline(config, messages, settings, request.signal));
+      }
+
+      const abort = new AbortController();
+      const signal = AbortSignal.any([request.signal, abort.signal]);
+      const encoder = new TextEncoder();
+      const stream = new ReadableStream<Uint8Array>({
+        async start(controller) {
+          const send = (event: MainlineStreamEvent) => {
+            if (!signal.aborted) controller.enqueue(encoder.encode(JSON.stringify(event) + '\n'));
+          };
+          try {
+            const completion = await completeMainline(config, messages, settings, signal, send);
+            send({ type: 'complete', completion });
+          } catch (error) {
+            send({ type: 'error', error: error instanceof Error ? error.message : 'LLM 服务请求失败。' });
+          } finally {
+            if (!abort.signal.aborted) controller.close();
+          }
+        },
+        cancel() { abort.abort(); },
+      });
+      return new Response(stream, { headers: {
+        'Content-Type': 'application/x-ndjson; charset=utf-8',
+        'Cache-Control': 'no-cache, no-transform',
+        'X-Accel-Buffering': 'no',
+      } });
     }
     if (input.action === 'summarize-mainline') {
       const entries = parseMainlineSummarySource(input.entries);

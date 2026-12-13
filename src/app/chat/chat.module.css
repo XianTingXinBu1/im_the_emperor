@@ -77,7 +77,10 @@
   min-width: 0;
   overflow-y: auto;
   overscroll-behavior-y: contain;
+  scrollbar-gutter: stable;
 }
+
+.transcript[data-follow-latest='true'] { overflow-anchor: none; }
 
 .messages {
   display: grid;
@@ -88,24 +91,91 @@
   list-style: none;
 }
 
-.messages li {
+.messages > li {
   font-size: var(--message-size, 16px);
   line-height: 1.6;
   overflow-wrap: anywhere;
   white-space: pre-wrap;
 }
 
-.messages li[data-kind='player'] {
+.messages > li[data-kind='player'] {
   max-width: min(85%, 34rem);
   padding: 9px 14px;
   border: 1px solid var(--line);
   background: #3a2f23;
 }
 
-.messages li[data-kind='text'] { justify-self: stretch; line-height: 1.85; }
+.messages > li[data-kind='text'] { justify-self: stretch; line-height: 1.85; }
+.messages > li[data-kind='activity'] { justify-self: start; min-width: 0; width: min(100%, 32rem); }
 .dialogue { color: #f5cb80; }
 .speaker { display: block; margin-bottom: 2px; color: var(--muted); font-size: 0.75em; }
 .screen[data-large-text='true'] { --message-size: 20px; }
+
+.activity {
+  font-size: .875em;
+  color: var(--muted);
+  white-space: normal;
+}
+
+.activityToggle {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  max-width: 100%;
+  min-height: 36px;
+  padding: 3px 0;
+  border: 0;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+
+.activityToggle:hover { color: var(--paper); }
+
+.activityStatus {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.activityToggle[data-active='true'] .activityStatus { color: #e4c692; }
+
+.activityChevron {
+  flex: none;
+  width: 6px;
+  height: 6px;
+  margin-inline: 3px;
+  border: solid currentColor;
+  border-width: 0 1px 1px 0;
+  rotate: -45deg;
+}
+
+.activityToggle[aria-expanded='true'] .activityChevron { rotate: 45deg; }
+
+.activitySteps {
+  display: grid;
+  gap: 6px;
+  margin: 0 0 0 6px;
+  padding: 3px 0 3px 10px;
+  border-inline-start: 1px solid var(--line);
+  list-style: none;
+}
+
+.activityStep {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: 2px 10px;
+  color: var(--paper);
+}
+
+.activityOutcome { color: var(--muted); }
+.activityOutcome[data-error='true'], .activityError { color: #f2b59a; }
+.activityError { grid-column: 1 / -1; }
+.reasoningLabel { color: var(--paper); }
+.reasoningText { white-space: pre-wrap; }
 
 .composer {
   padding: 10px clamp(10px, 3vw, 24px) max(12px, env(safe-area-inset-bottom));
@@ -197,7 +267,7 @@
 
 .menuActions :is(a, button):hover { border-color: #9c845f; background: #3a2f23; }
 
-.screen :is(.iconButton, .transcript, .menuActions a, .menuActions button, .feedback button):focus-visible {
+.screen :is(.iconButton, .transcript, .activityToggle, .menuActions a, .menuActions button, .feedback button):focus-visible {
   outline: 2px solid var(--muted);
   outline-offset: 2px;
 }

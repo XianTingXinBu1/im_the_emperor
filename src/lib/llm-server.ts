@@ -2,11 +2,13 @@ import { lookup } from 'node:dns';
 import { request as httpRequest, type IncomingMessage } from 'node:http';
 import { request as httpsRequest } from 'node:https';
 import { BlockList, isIP, type LookupFunction } from 'node:net';
+import { ChatCompletionStreamError, readChatCompletionStream } from './chat-completion-stream';
 import { llmFieldLimits, parseLlmConnection, type ChatMessage, type LlmConfig, type LlmConnection } from './llm';
 import { parseMainlineSummary, type MainlineTranscriptEntry } from './mainline-context';
-import { isRecord, parseContextTokens, parseMainlineReply, type MainlineMessage } from './mainline-protocol';
+import { isRecord, parseContextTokens, parseMainlineReply, readMainlineReasoning, type MainlineMessage } from './mainline-protocol';
 import { buildMainlinePrompt, type MainlineSettings } from './mainline-settings';
 import { mainlineTools } from './mainline-tools';
+import type { MainlineProgress } from './mainline-stream';
 
 const nonPublicIpv4 = new BlockList();
 const nonPublicIpv6 = new BlockList();
@@ -35,6 +37,12 @@ const unexpectedModels = '服务未返回有效的模型列表，可以手动填
 type ProviderEndpoint = '/chat/completions' | '/models';
 
 class ServiceError extends Error {}
+
+class ProviderStatusError extends ServiceError {
+  constructor(readonly status: number, path: ProviderEndpoint) {
+    super(describeStatus(status, path));
+  }
+}
 
 function isPublicAddress(address: string) {
   if (isIP(address) === 4) return !nonPublicIpv4.check(address);
@@ -75,12 +83,6 @@ function describeStatus(status: number, path: ProviderEndpoint) {
 }
 
 async function readProviderJson(response: IncomingMessage, path: ProviderEndpoint): Promise<unknown> {
-  const status = response.statusCode ?? 502;
-  if (status < 200 || status >= 300) {
-    response.destroy();
-    throw new ServiceError(describeStatus(status, path));
-  }
-
   const chunks: Buffer[] = [];
   let bytes = 0;
   for await (const chunk of response) {
@@ -100,7 +102,10 @@ async function readProviderJson(response: IncomingMessage, path: ProviderEndpoin
   }
 }
 
-async function requestProvider(connection: LlmConnection, path: ProviderEndpoint, signal: AbortSignal, body?: string) {
+async function requestProvider(
+  connection: LlmConnection, path: ProviderEndpoint, signal: AbortSignal, body?: string,
+  report?: (progress: MainlineProgress) => void,
+) {
   const endpoint = new URL(connection.baseUrl + path);
   const trusted = isTrustedBaseUrl(connection.baseUrl);
   const hostname = endpoint.hostname.replace(/^\[|\]$/g, '');
@@ -109,7 +114,7 @@ async function requestProvider(connection: LlmConnection, path: ProviderEndpoint
     throw new ServiceError(unsupportedAddress);
   }
 
-  const timeout = AbortSignal.timeout(40_000);
+  const timeout = AbortSignal.timeout(report ? 300_000 : 40_000);
   const send = endpoint.protocol === 'https:' ? httpsRequest : httpRequest;
 
   try {
@@ -120,7 +125,7 @@ async function requestProvider(connection: LlmConnection, path: ProviderEndpoint
         lookup: trusted ? undefined : lookupPublic,
         signal: AbortSignal.any([signal, timeout]),
         headers: {
-          Accept: 'application/json',
+          Accept: report ? 'text/event-stream, application/json' : 'application/json',
           ...(body === undefined ? {} : {
             'Content-Type': 'application/json',
             'Content-Length': Buffer.byteLength(body),
@@ -128,13 +133,26 @@ async function requestProvider(connection: LlmConnection, path: ProviderEndpoint
           ...(connection.apiKey ? { Authorization: `Bearer ${connection.apiKey}` } : {}),
         },
       }, (response) => {
-        readProviderJson(response, path).then(resolve, reject);
+        const status = response.statusCode ?? 502;
+        if (status < 200 || status >= 300) {
+          response.destroy();
+          reject(new ProviderStatusError(status, path));
+          return;
+        }
+        const contentType = response.headers['content-type'];
+        const read = report && contentType?.toLowerCase().startsWith('text/event-stream')
+          ? readChatCompletionStream(response, report)
+          : readProviderJson(response, path);
+        read.then(resolve, reject);
       });
+      if (report) {
+        upstream.setTimeout(40_000, () => upstream.destroy(new ServiceError('等待 LLM 服务回复超时，请重试。')));
+      }
       upstream.on('error', reject);
       upstream.end(body);
     });
   } catch (error) {
-    if (error instanceof ServiceError) throw error;
+    if (error instanceof ServiceError || error instanceof ChatCompletionStreamError) throw error;
     if (timeout.aborted) throw new ServiceError('等待 LLM 服务回复超时，请重试。');
     throw new ServiceError('无法连接 LLM 服务，请检查服务地址和网络。');
   }
@@ -181,17 +199,37 @@ export async function summarizeMainline(
   return updatedSummary;
 }
 
-export function completeMainline(config: LlmConfig, messages: MainlineMessage[], settings: MainlineSettings, signal: AbortSignal) {
-  return requestMainlineCompletion(config, messages, buildMainlinePrompt(settings), signal);
+export function completeMainline(
+  config: LlmConfig, messages: MainlineMessage[], settings: MainlineSettings, signal: AbortSignal,
+  report?: (progress: MainlineProgress) => void,
+) {
+  return requestMainlineCompletion(config, messages, buildMainlinePrompt(settings), signal, report);
 }
 
-async function requestMainlineCompletion(config: LlmConfig, messages: MainlineMessage[], prompt: string, signal: AbortSignal) {
-  const body = JSON.stringify({
-    model: config.model,
-    messages: [{ role: 'system', content: prompt }, ...messages],
-    tools: mainlineTools,
-  });
-  const result = await requestProvider(config, '/chat/completions', signal, body);
+async function requestMainlineCompletion(
+  config: LlmConfig, messages: MainlineMessage[], prompt: string, signal: AbortSignal,
+  report?: (progress: MainlineProgress) => void,
+) {
+  const body = { model: config.model, messages: [{ role: 'system', content: prompt }, ...messages], tools: mainlineTools };
+  const path = '/chat/completions';
+  let result: unknown;
+  if (report) {
+    try {
+      result = await requestProvider(config, path, signal, JSON.stringify({
+        ...body, stream: true, stream_options: { include_usage: true },
+      }), report);
+    } catch (error) {
+      if (!(error instanceof ProviderStatusError) || ![400, 422, 501].includes(error.status)) throw error;
+      try {
+        result = await requestProvider(config, path, signal, JSON.stringify({ ...body, stream: true }), report);
+      } catch (fallbackError) {
+        if (!(fallbackError instanceof ProviderStatusError) || ![400, 422, 501].includes(fallbackError.status)) throw fallbackError;
+        result = await requestProvider(config, path, signal, JSON.stringify(body));
+      }
+    }
+  } else {
+    result = await requestProvider(config, path, signal, JSON.stringify(body));
+  }
   const choice = isRecord(result) && Array.isArray(result.choices) ? result.choices[0] : undefined;
   if (isRecord(choice) && choice.finish_reason === 'length') {
     throw new ServiceError('主线回复被模型长度限制截断。');
@@ -199,13 +237,14 @@ async function requestMainlineCompletion(config: LlmConfig, messages: MainlineMe
   if (isRecord(choice) && choice.finish_reason === 'content_filter') {
     throw new ServiceError('主线回复被模型服务拦截。');
   }
-  const reply = parseMainlineReply(isRecord(choice) ? choice.message : undefined);
+  const message = isRecord(choice) ? choice.message : undefined;
+  const reply = parseMainlineReply(message);
   if (!reply || (isRecord(choice) && choice.finish_reason === 'tool_calls' && !reply.tool_calls?.length)) {
     throw new ServiceError('服务未返回有效的主线响应，请确认模型支持工具调用。');
   }
   const usage = isRecord(result) && isRecord(result.usage) ? result.usage : undefined;
   const contextTokens = parseContextTokens(usage?.total_tokens) ?? parseContextTokens(usage?.prompt_tokens);
-  return { reply, contextTokens };
+  return { reply, contextTokens, reasoning: readMainlineReasoning(message) };
 }
 
 export async function testMainline(config: LlmConfig, signal: AbortSignal) {

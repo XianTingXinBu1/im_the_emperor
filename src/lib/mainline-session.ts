@@ -1,18 +1,26 @@
 import type { LlmConfig } from './llm';
 import { mainlineCompressionEnd, summarizeMainlineTurns, type MainlineTranscriptEntry } from './mainline-context';
-import { maxMainlineCalls, maxMainlineContext, maxMainlineMessages, type MainlineMessage, type MainlineReply } from './mainline-protocol';
-import { MainlineStore, type MainlineStoreState } from './mainline-tools';
+import { maxMainlineCalls, maxMainlineContext, maxMainlineMessages, type MainlineMessage } from './mainline-protocol';
+import { MainlineStore, type MainlineStoreState, type MainlineToolActivity } from './mainline-tools';
+import type { MainlineCompletion, MainlineProgress } from './mainline-stream';
 
 const compressionThreshold = 0.8;
 const summaryPrefix = '较早回合的剧情摘要：\n';
 
 type ContextUsage = Pick<LlmConfig, 'baseUrl' | 'model'> & { tokens: number };
 
+export type MainlineActivityStep = { type: 'reasoning'; text: string } | { type: 'tool'; tool: MainlineToolActivity };
+
+export type MainlineActivity = { type: 'thinking' | 'summarizing' }
+  | { type: 'progress'; updates: MainlineProgress[] }
+  | { type: 'steps'; steps: MainlineActivityStep[] };
+
 type MainlineRequests = {
   context: Pick<LlmConfig, 'baseUrl' | 'model' | 'contextWindow'>;
-  reply: (messages: MainlineMessage[]) => Promise<{ reply: MainlineReply; contextTokens?: number }>;
+  reply: (messages: MainlineMessage[], report: (updates: MainlineProgress[]) => void) => Promise<MainlineCompletion>;
   summarize: (summary: string | undefined, entries: MainlineTranscriptEntry[]) => Promise<string>;
   transcript: () => readonly MainlineTranscriptEntry[];
+  onActivity?: (activity: MainlineActivity) => void;
 };
 
 type Turn = {
@@ -118,6 +126,7 @@ export class MainlineSession {
         const retainedTurns = Math.floor(this.history.length / 2);
         const end = mainlineCompressionEnd(transcript, retainedTurns);
         if (end > this.summaryEnd) {
+          requests.onActivity?.({ type: 'summarizing' });
           const summary = await summarizeMainlineTurns(
             transcript.slice(this.summaryEnd, end), this.summary, requests.summarize, signal,
           );
@@ -134,11 +143,16 @@ export class MainlineSession {
       if (!fitsContext([...summary, ...current])) summary.length = 0;
       const start = fittingHistoryStart(this.history, [...summary, ...current]);
       const messages = [...summary, ...this.history.slice(start).flat(), ...current];
-      const { reply, contextTokens } = await requests.reply(messages);
+      requests.onActivity?.({ type: 'thinking' });
+      const { reply, contextTokens, reasoning } = await requests.reply(messages, (updates) => {
+        if (!signal.aborted) requests.onActivity?.({ type: 'progress', updates });
+      });
       if (signal.aborted) return;
+      const steps: MainlineActivityStep[] = reasoning ? [{ type: 'reasoning', text: reasoning }] : [];
       this.usage = contextTokens === undefined ? undefined : { baseUrl, model, tokens: contextTokens };
       const calls = reply.tool_calls ?? [];
       if (turn.toolCount + calls.length > maxMainlineCalls) {
+        requests.onActivity?.({ type: 'steps', steps });
         this.closeTurn();
         checkpoint([]);
         return '本轮工具调用已达上限，可以发送新输入继续。';
@@ -147,13 +161,14 @@ export class MainlineSession {
       const unpublishedDrafts = new Map(turn.unpublishedDrafts);
       turn.messages.push(reply);
       for (const call of calls) {
-        const result = this.store.execute(call, (content) => published.push(content));
-        if (result.draftId !== undefined) {
+        const result = this.store.execute(call, (content) => published.push(content), (tool) => steps.push({ type: 'tool', tool }));
+        if ('draftId' in result && result.draftId !== undefined) {
           if (result.code === 'text_too_short') unpublishedDrafts.set(result.draftId, result.error);
           else if (result.ok) unpublishedDrafts.delete(result.draftId);
         }
         turn.messages.push({ role: 'tool', tool_call_id: call.id, content: JSON.stringify(result) });
       }
+      requests.onActivity?.({ type: 'steps', steps });
       if (!calls.length) {
         this.closeTurn();
         checkpoint([]);
