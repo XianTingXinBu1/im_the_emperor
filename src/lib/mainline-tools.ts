@@ -22,7 +22,7 @@ export const mainlineTools = [
   defineTool('write', '创建或覆写一份草稿或一个变量。写入只更新内部状态。', {
     kind,
     key,
-    value: { type: 'string', description: '草稿使用正文文本。变量使用序列化后的 JSON 字符串。' },
+    value: { type: 'string', description: '草稿使用正文文本。变量使用序列化后的 JSON 字符串，覆写时须保持原有的顶层 JSON 类型。' },
   }),
   defineTool('delete', '删除一份草稿或一个变量。', { kind, key }),
   defineTool('show_text', '读取指定草稿当前的文本，追加到玩家可见正文并返回正文编号。可以多次调用。', { key }),
@@ -39,6 +39,17 @@ export type MainlineToolActivity = {
   key?: string;
   error?: string;
 };
+
+function parseVariableType(value: string) {
+  try {
+    const parsed: unknown = JSON.parse(value);
+    if (parsed === null) return 'null';
+    if (Array.isArray(parsed)) return 'array';
+    return typeof parsed;
+  } catch {
+    return undefined;
+  }
+}
 
 export class MainlineStore {
   private readonly drafts: Map<string, string>;
@@ -113,14 +124,24 @@ export class MainlineStore {
         if (typeof value !== 'string' || value.length > maxMessageLength) {
           return { ok: false, error: `value 须为不超过 ${maxMessageLength} 个字符的字符串。` };
         }
-        if (!entries.has(id) && entries.size >= maxEntries) {
+        const stored = entries.get(id);
+        if (stored === undefined && entries.size >= maxEntries) {
           return { ok: false, error: '记录数量已达上限，请先删除一项。' };
         }
         if (kind === 'variable') {
-          try {
-            JSON.parse(value);
-          } catch {
+          const receivedType = parseVariableType(value);
+          if (receivedType === undefined) {
             return { ok: false, error: '写入变量时，value 须为序列化后的 JSON。' };
+          }
+          const expectedType = stored === undefined ? undefined : parseVariableType(stored);
+          if (expectedType !== undefined && receivedType !== expectedType) {
+            return {
+              ok: false,
+              code: 'variable_type_mismatch',
+              expectedType,
+              receivedType,
+              error: `变量要求 ${expectedType}，本次收到 ${receivedType}，原值已保留。`,
+            };
           }
         }
         entries.set(id, value);

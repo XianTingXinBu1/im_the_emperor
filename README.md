@@ -27,8 +27,8 @@ npm run dev
                   └──────── tool_calls ─────┘
 ```
 
-- 每个存档独立生成系统提示词。模型通过 `read`、`write`、`delete` 操作草稿和 JSON 变量。 [提示词](src/lib/mainline-settings.ts) · [工具定义](src/lib/mainline-tools.ts)
-- `show_text` 将草稿快照追加到阅读区。配置最低字数后，发布前按 Unicode 字母和数字计数，字数不足会通过工具结果返回给模型。 [发布校验](src/lib/mainline-tools.ts#L64)
+- 每个存档独立生成系统提示词。模型通过 `read`、`write`、`delete` 操作草稿和 JSON 变量。变量首次写入确定顶层类型（数字、字符串、布尔值、对象、数组或 `null`）。后续写入类型不符时，工具会报错并保留原值。旧存档沿用已有值的类型，删除后重建按新变量处理。 [提示词](src/lib/mainline-settings.ts) · [工具定义](src/lib/mainline-tools.ts)
+- `show_text` 将草稿快照追加到阅读区。配置最低字数后，发布前按 Unicode 字母和数字计数，字数不足会通过工具结果返回给模型。 [发布校验](src/lib/mainline-tools.ts#L94)
 - `localStorage` 持久化存档和回合进度，刷新后可重试未完成的回合。API Key 保存在当前标签页的 `sessionStorage`。 [存档](src/lib/mainline-saves.ts) · [回合](src/lib/mainline-session.ts)
 
 聊天中每轮的活动状态默认折叠。模型支持 Chat Completions 流式响应时，思考文本和工具调用进度会随响应逐步更新。并行生成多个工具调用时，折叠行轮换显示正在进行的操作。展开可查看思考文本、生成中的工具和执行结果。每次发布正文时自动收起，已通过发布校验的正文会逐步显示。活动可再次展开，详情保留在当前聊天页面。模型服务仅支持一次性响应时，会在响应到达后显示结果。
