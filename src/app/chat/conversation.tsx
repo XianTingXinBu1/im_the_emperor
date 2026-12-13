@@ -12,6 +12,7 @@ import { usePreferences } from '../settings/preferences';
 import { requestMainline, requestMainlineSummary } from '../settings/llm-client';
 import { ModelActivity, updateTurnActivity, type TurnActivity } from './model-activity';
 import { ChatPauseMenu } from './pause-menu';
+import { PlayerStatus } from './player-status';
 import { RelationshipMap } from './relationship-map';
 import { CreateSave, SaveScreen } from './save-screen';
 import { useTranscriptScroll } from './use-transcript-scroll';
@@ -349,19 +350,23 @@ function Conversation({ save, visible }: { save: MainlineSave; visible: boolean 
   const contextTokens = ready && configured && contextUsage?.baseUrl === llm.baseUrl && contextUsage.model === llm.model
     ? parseContextTokens(contextUsage.tokens)
     : undefined;
+  const player = memory.people.find((person) => person.kind === 'player');
   let textNumber = 0;
 
   return (
     <main ref={screen} className={styles.screen} data-large-text={size === 'large'} hidden={!visible}>
-      <header className={styles.header}>
-        {visible && (
-          <>
-            <ChatPauseMenu saveId={id} />
-            <RelationshipMap memory={memory} />
-          </>
-        )}
-        <ContextWindowUsage tokens={contextTokens} limit={llm.contextWindow} />
-      </header>
+      <div>
+        <header className={styles.header}>
+          {visible && (
+            <>
+              <ChatPauseMenu saveId={id} />
+              <RelationshipMap memory={memory} />
+            </>
+          )}
+          <ContextWindowUsage tokens={contextTokens} limit={llm.contextWindow} />
+        </header>
+        {player && <PlayerStatus player={player} />}
+      </div>
       <div
         className={styles.transcript}
         ref={transcript}

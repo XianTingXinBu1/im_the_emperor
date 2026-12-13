@@ -1,0 +1,57 @@
+.panel {
+  border-bottom: 1px solid var(--line);
+  background: #241e17;
+}
+
+.summary {
+  display: grid;
+  grid-template-columns: auto auto minmax(0, 1fr) 9px;
+  align-items: center;
+  gap: clamp(9px, 2.7vw, 20px);
+  min-height: 48px;
+  padding: 6px clamp(12px, 3vw, 24px);
+  list-style: none;
+  cursor: pointer;
+}
+
+.summary::-webkit-details-marker { display: none; }
+.summary:hover { background: #2c241a; }
+.summary:focus-visible { outline: 2px solid var(--muted); outline-offset: -3px; }
+.label { color: #ead2a6; font-size: .875rem; font-weight: 650; white-space: nowrap; }
+.health { display: grid; gap: 3px; color: var(--muted); font-size: .75rem; white-space: nowrap; }
+.health strong { color: var(--paper); font-variant-numeric: tabular-nums; }
+.health[data-low='true'] strong { color: #efb09b; }
+.health meter { appearance: none; width: 100%; height: 5px; }
+.health meter::-webkit-meter-bar { border: 0; background: #514233; }
+.health meter::-webkit-meter-optimum-value { background: #b1bc92; }
+.health meter::-moz-meter-bar { background: #b1bc92; }
+.health[data-low='true'] meter::-webkit-meter-optimum-value { background: #dd9985; }
+.health[data-low='true'] meter::-moz-meter-bar { background: #dd9985; }
+.preview { overflow: hidden; color: var(--muted); font-size: .8125rem; text-overflow: ellipsis; white-space: nowrap; }
+.chevron { width: 7px; height: 7px; border: solid var(--muted); border-width: 0 1px 1px 0; rotate: 45deg; }
+.panel[open] .chevron { rotate: 225deg; }
+.panel[open] .preview { visibility: hidden; }
+
+.body {
+  max-height: min(18rem, calc(var(--chat-height, 100dvh) * .35));
+  overflow: auto;
+  overscroll-behavior: contain;
+  padding: 10px clamp(12px, 3vw, 24px) 14px;
+  border-top: 1px solid #c1a77b29;
+  background: #201b15;
+}
+
+.body h2 { margin: 0 0 10px; font: 600 1.125rem/1.3 var(--serif); overflow-wrap: anywhere; }
+.measurements { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; margin: 0; }
+.measurements > div { padding: 6px 9px; border-inline-start: 1px solid var(--line); }
+.measurements dt { color: var(--muted); font-size: .75rem; }
+.measurements dd { margin: 2px 0 0; font-size: .875rem; font-variant-numeric: tabular-nums; overflow-wrap: anywhere; }
+.measurements dd span { color: var(--muted); }
+.condition {
+  margin: 10px 0 0;
+  color: var(--paper);
+  font-size: .875rem;
+  line-height: 1.55;
+  overflow-wrap: anywhere;
+  white-space: pre-wrap;
+}
