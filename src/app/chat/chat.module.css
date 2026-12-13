@@ -17,10 +17,19 @@
 .header {
   display: flex;
   align-items: center;
-  justify-content: end;
+  justify-content: space-between;
+  gap: 8px;
   min-height: 54px;
   padding-inline: clamp(10px, 3vw, 24px);
   border-bottom: 1px solid #c1a77b29;
+}
+
+.saveTitle {
+  overflow: hidden;
+  color: var(--muted);
+  font-size: .875rem;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 .iconButton {
@@ -80,17 +89,21 @@
 }
 
 .messages li {
-  max-width: min(85%, 34rem);
-  padding: 9px 14px;
-  border: 1px solid var(--line);
-  background: #3a2f23;
   font-size: var(--message-size, 16px);
   line-height: 1.6;
   overflow-wrap: anywhere;
   white-space: pre-wrap;
 }
 
-.messages li[data-kind='text'] { justify-self: start; background: #29231d; }
+.messages li[data-kind='player'] {
+  max-width: min(85%, 34rem);
+  padding: 9px 14px;
+  border: 1px solid var(--line);
+  background: #3a2f23;
+}
+
+.messages li[data-kind='text'] { justify-self: stretch; line-height: 1.85; }
+.dialogue { color: #f5cb80; }
 .speaker { display: block; margin-bottom: 2px; color: var(--muted); font-size: 0.75em; }
 .screen[data-large-text='true'] { --message-size: 20px; }
 

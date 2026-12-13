@@ -1,29 +1,75 @@
 'use client';
 
-import { useSelectedLayoutSegment } from 'next/navigation';
+import Link from 'next/link';
+import { useSearchParams, useSelectedLayoutSegment } from 'next/navigation';
 import { useEffect, useRef, useState, type FormEvent } from 'react';
 import { maxMessageLength } from '../../lib/llm';
+import { loadMainlineSave, saveMainlineProgress, type MainlineSave } from '../../lib/mainline-saves';
 import { MainlineSession } from '../../lib/mainline-session';
 import { usePreferences } from '../settings/preferences';
 import { requestMainline } from '../settings/llm-client';
 import { ChatPauseMenu } from './pause-menu';
+import { CreateSave, SaveScreen } from './save-screen';
 import styles from './chat.module.css';
 
-type TranscriptEntry = { kind: 'player' | 'text'; content: string };
-
 export function ChatConversation() {
-  const preferences = usePreferences();
-  return <Conversation key={preferences.llm.baseUrl} {...preferences} />;
+  const saveId = useSearchParams().get('save');
+  const visible = useSelectedLayoutSegment() === null;
+  if (saveId) return <SavedConversation key={saveId} id={saveId} visible={visible} />;
+  return visible ? <CreateSave /> : null;
 }
 
-function Conversation({ ready, size, llm }: Pick<ReturnType<typeof usePreferences>, 'ready' | 'size' | 'llm'>) {
-  const visible = useSelectedLayoutSegment() === null;
+function SavedConversation({ id, visible }: { id: string; visible: boolean }) {
+  const [save, setSave] = useState<MainlineSave>();
+  const [error, setError] = useState('');
+
+  useEffect(() => {
+    try {
+      setSave(loadMainlineSave(id));
+    } catch {
+      setError('找不到此存档，或浏览器无法读取它。');
+    }
+  }, [id]);
+
+  if (save) return <Conversation save={save} visible={visible} />;
+  if (!visible) return null;
+  return (
+    <SaveScreen title="加载存档">
+      {error ? <>
+        <p role="alert">{error}</p>
+        <p><Link href="/saves">返回存档列表</Link></p>
+      </> : <p role="status">正在读取存档…</p>}
+    </SaveScreen>
+  );
+}
+
+function StoryText({ content }: { content: string }) {
+  return content.split(/(「[^「」]+」|\*\*[^*\n]+\*\*|\*[^*\n]+\*|__[^_\n]+__|_[^_\n]+_)/u).map((part, index) => {
+    if (index % 2 === 0) return part;
+    if (part.startsWith('「')) {
+      return (
+        <span key={index}>「<span className={styles.dialogue}><StoryText content={part.slice(1, -1)} /></span>」</span>
+      );
+    }
+    if (part.startsWith('**') || part.startsWith('__')) {
+      return <strong key={index}><StoryText content={part.slice(2, -2)} /></strong>;
+    }
+    return <em key={index}><StoryText content={part.slice(1, -1)} /></em>;
+  });
+}
+
+function Conversation({ save, visible }: { save: MainlineSave; visible: boolean }) {
+  const { ready, size, llm } = usePreferences();
+  const { id, settings } = save;
   const configured = Boolean(llm.baseUrl && llm.model);
   const [draft, setDraft] = useState('');
-  const [transcriptEntries, setTranscriptEntries] = useState<TranscriptEntry[]>([]);
-  const [session] = useState(() => new MainlineSession());
+  const [transcriptEntries, setTranscriptEntries] = useState(save.transcript);
+  const transcriptState = useRef(save.transcript);
+  const revision = useRef(save.revision);
+  const [session] = useState(() => new MainlineSession(settings.minLength, save.session));
   const [waiting, setWaiting] = useState(false);
-  const [error, setError] = useState('');
+  const [error, setError] = useState(() => session.canRetry ? '上一轮尚未结束，可以重试继续。' : '');
+  const [saveError, setSaveError] = useState('');
   const request = useRef<AbortController | null>(null);
   const screen = useRef<HTMLElement>(null);
   const transcript = useRef<HTMLDivElement>(null);
@@ -80,11 +126,34 @@ function Conversation({ ready, size, llm }: Pick<ReturnType<typeof usePreference
     request.current = controller;
     setWaiting(true);
     setError('');
+    let pendingInput = playerInput;
     try {
       const notice = await session.run(
         playerInput,
-        (messages) => requestMainline(llm, messages, controller.signal),
-        (content) => setTranscriptEntries((entries) => [...entries, { kind: 'text', content }]),
+        (messages) => requestMainline(llm, messages, settings, controller.signal),
+        (published) => {
+          const entries: MainlineSave['transcript'] = [];
+          if (pendingInput !== undefined) {
+            entries.push({ kind: 'player', content: pendingInput });
+            pendingInput = undefined;
+          }
+          for (const content of published) entries.push({ kind: 'text', content });
+          if (entries.length) {
+            transcriptState.current = [...transcriptState.current, ...entries];
+            setTranscriptEntries(transcriptState.current);
+          }
+          try {
+            revision.current = saveMainlineProgress({
+              ...save,
+              revision: revision.current,
+              session: session.snapshot(),
+              transcript: transcriptState.current,
+            });
+            setSaveError('');
+          } catch (reason) {
+            setSaveError(reason instanceof Error ? reason.message : '无法保存当前进度。');
+          }
+        },
         controller.signal,
       );
       if (notice && !controller.signal.aborted) setError(notice);
@@ -104,7 +173,6 @@ function Conversation({ ready, size, llm }: Pick<ReturnType<typeof usePreference
     if (!text || !ready || !configured || request.current) return;
 
     followLatest.current = true;
-    setTranscriptEntries((entries) => [...entries, { kind: 'player', content: text }]);
     setDraft('');
     input.current?.focus({ preventScroll: true });
     void runMainline(text);
@@ -113,7 +181,8 @@ function Conversation({ ready, size, llm }: Pick<ReturnType<typeof usePreference
   return (
     <main ref={screen} className={styles.screen} data-large-text={size === 'large'} hidden={!visible}>
       <header className={styles.header}>
-        {visible && <ChatPauseMenu />}
+        <span className={styles.saveTitle}>{settings.countryName} · {settings.userName}</span>
+        {visible && <ChatPauseMenu saveId={id} />}
       </header>
       <div
         className={styles.transcript}
@@ -129,13 +198,18 @@ function Conversation({ ready, size, llm }: Pick<ReturnType<typeof usePreference
         <ol className={styles.messages}>
           {transcriptEntries.map(({ kind, content }, index) => (
             <li key={index} data-kind={kind}>
-              <span className={styles.speaker}>{kind === 'text' ? '正文' : '你'}</span>
-              {content}
+              {kind === 'text' ? <StoryText content={content} /> : (
+                <>
+                  <span className={styles.speaker}>{settings.userName}</span>
+                  {content}
+                </>
+              )}
             </li>
           ))}
         </ol>
       </div>
       <form className={styles.composer} onSubmit={sendMessage}>
+        {saveError && <div className={styles.feedback}><span role="alert" data-error="true">{saveError}</span></div>}
         <div className={styles.feedback} hidden={!ready || (configured && !waiting && !error)}>
           <span role="status" data-error={Boolean(error)}>
             {waiting ? '主线运行中…' : error || (!configured && '请先在设置中配置支持工具调用的模型。')}

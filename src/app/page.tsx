@@ -10,7 +10,7 @@ export default function Home() {
         <p className="subtitle" lang="en">im_the_emperor</p>
         <nav className="title-menu" aria-label="主菜单">
           <Link href="/chat">开始</Link>
-          <button type="button" disabled>加载</button>
+          <Link href="/saves">加载</Link>
           <Link href="/settings">设置</Link>
           <button type="button" disabled>关于</button>
         </nav>

@@ -1,7 +1,8 @@
 import type { LlmConfig, LlmConnection } from '../../lib/llm';
 import { parseMainlineReply, type MainlineMessage } from '../../lib/mainline-protocol';
+import type { MainlineSettings } from '../../lib/mainline-settings';
 
-type LlmRequest = { action: 'mainline'; config: LlmConfig; messages: MainlineMessage[] }
+type LlmRequest = { action: 'mainline'; config: LlmConfig; messages: MainlineMessage[]; settings: MainlineSettings }
   | { action: 'test-mainline'; config: LlmConfig }
   | { action: 'list-models'; config: LlmConnection };
 
@@ -25,8 +26,8 @@ async function requestLlm(payload: LlmRequest, signal: AbortSignal) {
   return result;
 }
 
-export async function requestMainline(config: LlmConfig, messages: MainlineMessage[], signal: AbortSignal) {
-  const result = await requestLlm({ action: 'mainline', config, messages }, signal);
+export async function requestMainline(config: LlmConfig, messages: MainlineMessage[], settings: MainlineSettings, signal: AbortSignal) {
+  const result = await requestLlm({ action: 'mainline', config, messages, settings }, signal);
   const reply = parseMainlineReply(result.reply);
   if (!reply) throw new Error('游戏服务未返回有效的主线响应。');
   return reply;

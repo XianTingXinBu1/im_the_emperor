@@ -1,0 +1,76 @@
+.screen {
+  width: min(100%, 44rem);
+  margin-inline: auto;
+  padding: clamp(20px, 5vw, 42px) clamp(18px, 5vw, 36px) 32px;
+  font: 16px/1.5 system-ui, sans-serif;
+}
+
+.header { margin-bottom: 22px; }
+.header a, .screen p a { color: var(--muted); }
+.header h1 { margin: 12px 0 0; font: 600 2rem/1.25 var(--serif); }
+
+.form {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 16px;
+  padding: clamp(16px, 4vw, 26px);
+  border: 1px solid var(--line);
+  background: #231e18;
+}
+
+.field { display: grid; align-content: start; gap: 6px; color: var(--muted); }
+.field[hidden] { display: none; }
+.field :is(input, select) {
+  width: 100%;
+  min-width: 0;
+  min-height: 44px;
+  padding: 8px;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  background: #181612;
+  color: var(--paper);
+  font: inherit;
+}
+
+.checkbox { display: flex; grid-column: 1 / -1; align-items: center; gap: 8px; min-height: 44px; }
+.checkbox input { width: 1.125rem; height: 1.125rem; accent-color: #d5bc94; }
+.error { grid-column: 1 / -1; margin: 0; color: #f2b59a; }
+
+.primary {
+  display: inline-grid;
+  grid-column: 1 / -1;
+  justify-self: start;
+  place-items: center;
+  min-height: 44px;
+  padding: 8px 16px;
+  border: 0;
+  border-radius: 6px;
+  background: #d5bc94;
+  color: var(--ink);
+  font-weight: 600;
+  text-decoration: none;
+  cursor: pointer;
+}
+
+.primary:hover { background: #e7cda4; }
+.primary:disabled { opacity: .65; cursor: default; }
+.screen :is(a, button, select, input):focus-visible { outline: 2px solid var(--muted); outline-offset: 2px; }
+
+.saves { display: grid; gap: 10px; margin: 0 0 20px; padding: 0; list-style: none; }
+.saves a {
+  display: grid;
+  gap: 3px;
+  padding: 12px 16px;
+  border: 1px solid var(--line);
+  background: #231e18;
+  color: var(--paper);
+  text-decoration: none;
+  overflow-wrap: anywhere;
+}
+
+.saves a:hover { border-color: var(--muted); }
+.saves time { color: var(--muted); font-size: .875rem; }
+
+@media (max-width: 36rem) {
+  .form { grid-template-columns: minmax(0, 1fr); }
+}

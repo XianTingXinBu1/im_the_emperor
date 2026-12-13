@@ -28,15 +28,29 @@ export const mainlineTools = [
   defineTool('show_text', '读取指定草稿当前的文本，追加到玩家可见正文。可以多次调用。', { key }),
 ];
 
+export type MainlineStoreState = {
+  drafts: [string, string][];
+  variables: [string, string][];
+};
+
 export class MainlineStore {
-  private readonly drafts = new Map<string, string>();
-  private readonly variables = new Map<string, string>();
+  private readonly drafts: Map<string, string>;
+  private readonly variables: Map<string, string>;
+
+  constructor(private readonly minLength: number | null, state?: MainlineStoreState) {
+    this.drafts = new Map(state?.drafts);
+    this.variables = new Map(state?.variables);
+  }
+
+  snapshot(): MainlineStoreState {
+    return { drafts: [...this.drafts], variables: [...this.variables] };
+  }
 
   get keys() {
     return { drafts: [...this.drafts.keys()], variables: [...this.variables.keys()] };
   }
 
-  execute(call: MainlineCall, showText: (content: string) => void): object {
+  execute(call: MainlineCall, showText: (content: string) => void) {
     let args: unknown;
     try {
       args = JSON.parse(call.function.arguments);
@@ -50,8 +64,21 @@ export class MainlineStore {
     if (call.function.name === 'show_text') {
       const content = this.drafts.get(id);
       if (!content?.trim()) return { ok: false, error: '草稿不存在或没有可显示的正文。' };
+      if (this.minLength !== null) {
+        const actualLength = content.match(/[\p{L}\p{N}]/gu)?.length ?? 0;
+        if (actualLength < this.minLength) {
+          return {
+            ok: false,
+            code: 'text_too_short',
+            draftId: id,
+            actualLength,
+            minLength: this.minLength,
+            error: `正文当前 ${actualLength} 字，至少需要 ${this.minLength} 字。请补写草稿后重新调用 show_text。`,
+          };
+        }
+      }
       showText(content);
-      return { ok: true };
+      return { ok: true, draftId: id };
     }
 
     if (args.kind !== 'draft' && args.kind !== 'variable') {
