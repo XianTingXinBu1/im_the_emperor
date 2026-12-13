@@ -133,7 +133,6 @@ function Conversation({ save, visible }: { save: MainlineSave; visible: boolean 
   const configured = Boolean(llm.baseUrl && llm.model);
   const [draft, setDraft] = useState('');
   const [transcriptEntries, setTranscriptEntries] = useState(save.transcript);
-  const [revealFrom, setRevealFrom] = useState(save.transcript.length);
   const [retryTarget, setRetryTarget] = useState<RetryTarget>();
   const [editingRetry, setEditingRetry] = useState(false);
   const retryDialog = useRef<HTMLDialogElement>(null);
@@ -192,9 +191,11 @@ function Conversation({ save, visible }: { save: MainlineSave; visible: boolean 
     request.current = controller;
     setWaiting(true);
     setError('');
-    const activityIndex = action === undefined || hardRetry
+    const revisionIndex = action === undefined ? session.revisionTextIndex :
+      typeof action === 'object' && action.type === 'soft-retry' ? action.textIndex : undefined;
+    const activityIndex = revisionIndex ?? (action === undefined || hardRetry
       ? transcriptState.current.findLastIndex((entry) => entry.kind === 'player')
-      : transcriptState.current.length;
+      : transcriptState.current.length);
     const updateActivity = (update: (activity: TurnActivity) => TurnActivity) => {
       if (activityIndex < 0) return;
       setActivities((previous) => ({
@@ -205,8 +206,8 @@ function Conversation({ save, visible }: { save: MainlineSave; visible: boolean 
       }));
     };
     updateActivity((activity) => ({
-      phase: 'thinking', steps: hardRetry ? [] : activity.steps, pendingReasoning: '', pendingTools: {},
-      publications: hardRetry ? 0 : activity.publications,
+      phase: 'thinking', steps: action === undefined ? activity.steps : [], pendingReasoning: '', pendingTools: {},
+      publications: action === undefined ? activity.publications : 0,
     }));
 
     let phase: TurnActivity['phase'] = 'interrupted';
@@ -220,19 +221,23 @@ function Conversation({ save, visible }: { save: MainlineSave; visible: boolean 
           transcript: () => transcriptState.current,
           onActivity: (event) => updateActivity((activity) => updateTurnActivity(activity, event)),
         },
-        (entries, replaceFrom) => {
+        (entries, change) => {
           const publications = entries.filter(({ kind }) => kind === 'text').length;
           if (publications) {
             updateActivity((activity) => ({ ...activity, publications: activity.publications + publications }));
           }
-          if (replaceFrom !== undefined) {
-            setRevealFrom((previous) => Math.min(previous, replaceFrom + 1));
-          }
-          if (entries.length || replaceFrom !== undefined) {
-            const retained = replaceFrom === undefined ? transcriptState.current : transcriptState.current.slice(0, replaceFrom);
+          if (change?.type === 'truncate') {
+            const retained = transcriptState.current.slice(0, change.index);
             transcriptState.current = [...retained, ...entries];
-            setTranscriptEntries(transcriptState.current);
+            setActivities((previous) => Object.fromEntries(
+              Object.entries(previous).filter(([index]) => Number(index) <= change.index),
+            ));
+          } else if (change?.type === 'replace-text') {
+            transcriptState.current = transcriptState.current.with(change.index, entries[0]);
+          } else if (entries.length) {
+            transcriptState.current = [...transcriptState.current, ...entries];
           }
+          if (entries.length || change) setTranscriptEntries(transcriptState.current);
           try {
             revision.current = saveMainlineProgress({
               ...save,
@@ -327,7 +332,8 @@ function Conversation({ save, visible }: { save: MainlineSave; visible: boolean 
         tabIndex={0}
       >
         <ol ref={messages} className={styles.messages}>
-          {transcriptEntries.map(({ kind, content, metrics }, index) => {
+          {transcriptEntries.map((entry, index) => {
+            const { kind, content, metrics } = entry;
             const activity = activities[index];
             const number = kind === 'text' ? ++textNumber : undefined;
             return (
@@ -336,7 +342,7 @@ function Conversation({ save, visible }: { save: MainlineSave; visible: boolean 
                   {number !== undefined ? (
                     <>
                       <span className={styles.speaker}>正文 {number}</span>
-                      <PublishedStory content={content} reveal={index >= revealFrom} />
+                      <PublishedStory key={content} content={content} reveal={entry !== save.transcript[index]} />
                       <footer className={styles.storyFooter}>
                         <StoryMetrics metrics={metrics} />
                         {retryButton({ index, number })}
