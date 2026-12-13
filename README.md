@@ -1,33 +1,38 @@
 # im_the_emperor
 
-一个 AI 角色扮演项目。玩家通过与 AI 角色对话参与剧情。
+由 LLM 驱动的回合制文本角色扮演项目。
 
-## Web 原型
+`Next.js 16 / React 19 / TypeScript 5.9 / Node.js / CSS Modules`
 
-```bash
+## 启动
+
+Node.js ≥ 20.9 · npm
+
+```sh
 npm ci
 npm run dev
 ```
 
-在浏览器打开 http://localhost:3000 查看《皇帝模拟器》的标题主页。点击「开始」新建存档，点击「加载」选择此浏览器中的存档，点击「设置」打开全页设置。聊天中也可以从右上角齿轮打开「暂停 → 设置」，再通过「返回聊天」继续当前会话。通过「LLM 服务配置」和「外观」标签切换设置类别。手机端标签在顶部，桌面端在左侧。
+打开 [localhost:3000](http://localhost:3000)。在「设置 → LLM 服务配置」中填写 OpenAI 兼容的 API 地址、模型 ID 和所需的 API Key。模型须支持 Chat Completions 工具调用。
 
-- **LLM 服务配置**填写 OpenAI 兼容的 API 基础地址（例如 `https://api.openai.com/v1`）和所需的 API Key。选择支持 Chat Completions 工具调用的模型。可以点击「获取模型列表」或直接填写模型 ID。「测试连接」会验证模型能否返回工具调用，「保存配置」会将设置应用到会话。服务地址和模型 ID 保存在此浏览器，API Key 保存在当前标签页的会话中。
-- **外观**可将消息字号设为「标准」或「大字」。更改会立即生效，也会保存在此浏览器。
+「开始」创建存档，设置国名、角色名、叙述人称、操控权限、正文最低字数和 NSFW。「加载」继续已有存档。
 
-新建存档时，填写国家名称和角色名称，并确认叙述人称、操控模式、正文长度与 NSFW 开关。默认使用第二人称、主观操控、不抢话、正文不限字数、关闭 NSFW。主观操控下可以改为「可转述」，允许模型复述玩家明确指定的台词和动作。
+## 回合简述
 
-玩家输入启动一轮主线。主线可以读、写、删内部草稿和 JSON 变量。每次调用「显示正文」，当前草稿会以快照的形式追加到页面，后续改写或删除不会改变已经发布的正文。一次运行可以发布零段或多段正文。若设置了最低字数，每段发布前只计文字和数字。短稿保留在内部，模型会收到实测字数和最低要求，可以补写后重新发布。AI 正文直接显示在阅读区，「」内的台词以暖金色显示。玩家输入使用聊天气泡。模型的普通文本留在运行记录中。
+```text
+玩家输入 → 浏览器主线循环 → /api/llm → Chat Completions
+                  ↑                         │
+                  └──────── tool_calls ─────┘
+```
 
-主线根据每个存档的设置生成[系统提示词](src/lib/mainline-settings.ts)，包含创作设定、玩家角色的操控规则和工具工作流。每轮开始时，请求依次发送系统提示词、近期运行记录、本轮已有的草稿与变量名称，最后一条用户消息为 `请开始工作流，本轮用户输入：xxx。`，其中 `xxx` 是玩家本轮输入。运行中继续附加本轮工具调用与结果。中途请求失败时，点击「重试」会接着上一次工具执行继续。创作设置、剧情、草稿、变量和主线进度自动保存到创建存档的浏览器。刷新或重新加载存档后，可继续剧情，也可重试未完成的回合。
+- 每个存档独立生成系统提示词。模型通过 `read`、`write`、`delete` 操作草稿和 JSON 变量。 [提示词](src/lib/mainline-settings.ts) · [工具定义](src/lib/mainline-tools.ts)
+- `show_text` 将草稿快照追加到阅读区。配置最低字数后，发布前按 Unicode 字母和数字计数，字数不足会通过工具结果返回给模型。 [发布校验](src/lib/mainline-tools.ts#L64)
+- `localStorage` 持久化存档和回合进度，刷新后可重试未完成的回合。API Key 保存在当前标签页的 `sessionStorage`。 [存档](src/lib/mainline-saves.ts) · [回合](src/lib/mainline-session.ts)
 
-网页服务端默认连接公开的 HTTPS API（443 端口）。使用本地模型或自定端口时，可在项目根目录的 `.env.local` 中为部署显式指定可信 API 基础地址，例如 `LLM_TRUSTED_BASE_URLS=http://127.0.0.1:11434/v1`。多个地址以逗号分隔。重启网页服务后，在设置中填入相同地址。
+## 运行配置
 
-题图为北宋范宽[《溪山行旅图》](https://commons.wikimedia.org/wiki/File:Fan_Kuan_-_Travelers_Among_Mountains_and_Streams_-_Google_Art_Project.jpg)。
+模型代理默认连接公开的 HTTPS 地址（443 端口）。本机端点或自定义端口可在 `.env.local` 中通过 `LLM_TRUSTED_BASE_URLS` 指定，多个 API 基础地址用逗号分隔。重启服务后，在界面填入相同地址。 [代理实现](src/lib/llm-server.ts)
 
-运行 `npm run typecheck` 检查类型，运行 `npm run build` 生成生产构建。
+`npm run typecheck` · `npm run build` · `npm start`
 
-## 目录结构
-
-- `src/app/` — Next.js Web 界面
-- `public/` — 本地题图和字体
-- `android/` — Android 客户端
+主页背景图片来源：范宽 [《溪山行旅图》](https://commons.wikimedia.org/wiki/File:Fan_Kuan_-_Travelers_Among_Mountains_and_Streams_-_Google_Art_Project.jpg)
