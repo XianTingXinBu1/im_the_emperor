@@ -1,0 +1,143 @@
+@font-face {
+  font-family: 'Title Serif';
+  src: url('/title-serif.woff2') format('woff2');
+  font-style: normal;
+  font-weight: 600;
+  font-display: swap;
+  unicode-range: U+4e8e, U+5173, U+52a0, U+5668, U+59cb, U+5e1d, U+5f00, U+62df, U+6a21, U+7687, U+7f6e, U+8bbe, U+8f7d;
+}
+
+:root {
+  color-scheme: dark;
+  --ink: #181612;
+  --paper: #eee3ce;
+  --muted: #c5b79f;
+  --line: #c1a77b4d;
+  --serif: 'Title Serif', 'Songti SC', 'Noto Serif CJK SC', 'STSong', SimSun, serif;
+}
+
+*, *::before, *::after { box-sizing: border-box; }
+
+body {
+  margin: 0;
+  background: var(--ink);
+  color: var(--paper);
+}
+
+button { font: inherit; }
+
+.title-screen {
+  --frame-inset: clamp(17px, 2.6vw, 42px);
+  position: relative;
+  isolation: isolate;
+  display: grid;
+  align-items: center;
+  min-height: 100svh;
+  padding: 96px clamp(46px, 12vw, 220px);
+  background: radial-gradient(ellipse at 74% 43%, #8d795a, var(--ink) 73%);
+  overflow: hidden;
+}
+
+.ink-landscape {
+  position: absolute;
+  z-index: -1;
+  inset: 0 0 0 22%;
+  background: url('/shanshui.webp') center 44% / cover no-repeat;
+  opacity: 0.8;
+  filter: sepia(0.38) brightness(0.94) contrast(1.08);
+  mask-image: linear-gradient(to right, transparent, #000 54%), linear-gradient(to bottom, #000 62%, transparent);
+  mask-composite: intersect;
+}
+
+.frame {
+  position: absolute;
+  z-index: 1;
+  inset: var(--frame-inset);
+  border: 1px solid var(--line);
+  pointer-events: none;
+}
+
+.frame::before, .frame::after {
+  content: '';
+  position: absolute;
+  width: 29px;
+  height: 29px;
+  border: solid #baa275;
+}
+
+.frame::before { inset: -1px auto auto -1px; border-width: 1px 0 0 1px; }
+.frame::after { inset: auto -1px -1px auto; border-width: 0 1px 1px 0; }
+
+.title-content {
+  position: relative;
+  width: fit-content;
+  max-width: 100%;
+}
+
+h1 {
+  margin: 0;
+  color: var(--paper);
+  font: 600 clamp(62px, 7.3vw, 112px)/1.13 var(--serif);
+  letter-spacing: 0.045em;
+  text-shadow: 0 2px 24px #18161264;
+  white-space: nowrap;
+}
+
+.subtitle {
+  margin: 10px 0 0;
+  color: var(--muted);
+  font: 400 clamp(12px, 1.2vw, 15px)/1.5 ui-monospace, monospace;
+  letter-spacing: 0.12em;
+}
+
+.title-menu {
+  display: grid;
+  gap: 8px;
+  width: min(100%, 248px);
+  margin-top: 29px;
+  font: 600 16px/1 var(--serif);
+}
+
+.title-menu button {
+  min-height: 46px;
+  padding: 8px;
+  border: 1px solid var(--line);
+  background: #18161260;
+  color: var(--paper);
+  letter-spacing: 0.16em;
+  text-indent: 0.16em;
+  opacity: 1;
+}
+
+.painting-credit {
+  position: absolute;
+  inset: auto calc(var(--frame-inset) + 18px) calc(var(--frame-inset) + 15px) auto;
+  margin: 0;
+  color: var(--muted);
+  font: 12px/1.5 'PingFang SC', 'Microsoft YaHei', system-ui, sans-serif;
+  letter-spacing: 0.13em;
+}
+
+@media (max-width: 680px) {
+  .title-screen {
+    align-items: start;
+    justify-items: center;
+    padding: clamp(116px, 26svh, 232px) calc(var(--frame-inset) + 14px) max(72px, 11svh);
+    background: radial-gradient(ellipse at 48% 22%, #8d795a, var(--ink) 66%);
+  }
+
+  .ink-landscape {
+    inset: 0;
+    background-position: center 37%;
+    mask-image: linear-gradient(to bottom, #000 3%, #000 22%, transparent 69%);
+  }
+
+  .title-content { display: grid; justify-items: center; }
+  h1 { font-size: clamp(43px, 11.8vw, 72px); }
+  .title-menu { width: min(100%, 224px); margin-top: 22px; }
+  .painting-credit { inset-inline: 0; text-align: center; }
+}
+
+@media (max-width: 680px) and (max-height: 620px) {
+  .title-screen { padding-block: clamp(68px, 19svh, 116px) 64px; }
+}
