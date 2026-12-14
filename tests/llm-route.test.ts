@@ -68,7 +68,7 @@ test('主线代理依次兼容两种流式请求和 JSON 回退，并带回正�
   assert.deepEqual(json.messages.slice(1), messages);
   assert.ok(Array.isArray(json.tools));
   const toolNames = json.tools.map(({ function: definition }) => definition.name);
-  assert.deepEqual(toolNames, ['search', 'read', 'write', 'delete', 'show_text']);
+  assert.deepEqual(toolNames, ['search', 'read', 'write', 'delete', 'scene_participants', 'show_text']);
   assert.match(json.messages[0].content, /<sfw>/);
   assert.doesNotMatch(JSON.stringify(json.tools), /cupSize/);
   const adultResponse = await POST(new Request('http://localhost/api/llm', {

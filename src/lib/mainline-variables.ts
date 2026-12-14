@@ -1,5 +1,5 @@
 import { maxMessageLength } from './llm';
-import { MainlineMemory, createMainlineMemory, isMainlineMemoryState, type MainlineMemoryState } from './mainline-memory';
+import { MainlineMemory, createMainlineMemory, parseMainlineMemoryState, type MainlineMemoryState } from './mainline-memory';
 import { isRecord } from './mainline-protocol';
 import type { MainlineSettings } from './mainline-settings';
 
@@ -24,9 +24,10 @@ function validCustomKey(id: string) {
 // Only the legacy format stores the character tables beside the variable array.
 export function loadVariables(settings: MainlineSettings, variables: unknown, memory?: unknown): VariableState | undefined {
   const legacy = Array.isArray(variables);
-  const records = legacy ? (memory === undefined ? createMainlineMemory(settings) : memory) : variables;
+  const records = legacy && memory === undefined ? createMainlineMemory(settings) :
+    parseMainlineMemoryState(legacy ? memory : variables, settings);
   const custom = legacy ? variables : isRecord(variables) ? variables.custom : undefined;
-  if (!isMainlineMemoryState(records, settings) || !Array.isArray(custom) || custom.length > maxCustom) return;
+  if (!records || !Array.isArray(custom) || custom.length > maxCustom) return;
   const ids = new Set<string>();
   for (const pair of custom) {
     if (!Array.isArray(pair) || pair.length !== 2) return;
@@ -79,14 +80,14 @@ export class MainlineVariables {
     return { ...result, columns: ['path', ...result.columns], rows: result.rows.map((row) => [variablePath(row[0], row[1]), ...row]) };
   }
 
-  read(path: unknown, readOnly: boolean) {
+  read(path: unknown) {
     const ref = resolvePath(path);
     if (!ref) return fail('无效的变量路径。');
     if (ref.target === 'custom') {
       const value = this.custom.get(ref.id);
       return value === undefined ? fail('指定的变量不存在。') : { ok: true as const, value: JSON.parse(value) };
     }
-    return this.records.read(ref, readOnly, ref.field);
+    return this.records.read(ref, ref.field);
   }
 
   // Stage custom values first. The record validator commits only once the whole batch passes.

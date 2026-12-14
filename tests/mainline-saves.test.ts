@@ -20,7 +20,7 @@ test('存档可创建、重命名和删除，重命名保留游戏设定及进�
   await assert.rejects(saveMainlineProgress(save), /存档已删除/);
 });
 
-test('开局状态随存档保存，并在首轮作为当前主角档案提供给模型', async (t) => {
+test('开局状态随存档保存，模型从首轮可主动读取主角档案', async (t) => {
   installSaveStorage(t);
   const profile = { age: 18, lifespan: 80, heightCm: 176.5, health: 0, status: '受伤，等待御医' };
   const save = createMainlineSave({ ...settings, nsfw: true }, profile);
@@ -36,13 +36,14 @@ test('开局状态随存档保存，并在首轮作为当前主角档案提供�
     transcript: () => loaded.transcript,
     summarize: async () => assert.fail('首轮不应压缩上下文'),
     reply: async (messages) => {
-      const opening = messages.find(({ content }) => content?.startsWith('本轮人物记忆：'));
-      assert.ok(opening?.content);
-      const { people } = JSON.parse(opening.content.slice('本轮人物记忆：'.length));
-      const [player] = people.rows;
-      for (const [field, value] of Object.entries(profile)) {
-        assert.equal(player[people.columns.indexOf(field)], value);
+      assert.ok(messages.every(({ content }) => !content?.startsWith('本轮人物记忆：')));
+      const result = messages.at(-1);
+      if (result?.role !== 'tool') {
+        assert.ok(messages.every(({ content }) => !content?.includes(profile.status)));
+        return { reply: { role: 'assistant', content: null, tool_calls: [toolCall('read', { path: 'player' })] } };
       }
+      const { value: player } = JSON.parse(result.content);
+      for (const [field, value] of Object.entries(profile)) assert.equal(player[field], value);
       return { reply: { role: 'assistant', content: null } };
     },
   }, () => {}, new AbortController().signal);
@@ -100,7 +101,7 @@ test('旧存档和旧检查点可以从存档姓名初始化主角记忆', async
     reply: async (messages) => {
       if (requestedProfile) return { reply: { role: 'assistant', content: null } };
       assert.deepEqual(session.snapshot().store.variables, { ...expected, turn: 1 });
-      assert.match(messages.at(-2)?.content ?? '', /主角档案尚缺/);
+      assert.match(messages.at(-1)?.content ?? '', /主角档案尚缺/);
       requestedProfile = true;
       const update = toolCall('memory_update', { changes: [{ target: 'person', id: 'player', fields: initialProfile }] });
       return { reply: { role: 'assistant', content: null, tool_calls: [update] } };

@@ -36,6 +36,7 @@ const phaseLabels: Record<TurnActivity['phase'], string> = {
 
 function toolLabel({ name, kind }: MainlineToolActivity) {
   const target = kind === 'variable' ? '变量' : kind === 'draft' ? '草稿' : '';
+  if (name === 'scene_participants') return '确认在场人物';
   if (name === 'show_text') return '发布正文';
   if (name === 'search') return '搜索变量';
   if (name === 'memory_search') return '搜索人物记忆';

@@ -55,6 +55,7 @@ function health(value: string) {
 }
 
 const show = toolCall('show_text', { key: 'scene' });
+const confirm = (people = ['player']) => toolCall('scene_participants', { key: 'scene', people });
 
 function calls(...tool_calls: MainlineCall[]): MainlineCompletion {
   return { reply: { role: 'assistant', content: null, tool_calls } };
@@ -76,7 +77,7 @@ test('主角基本字段存入档案后才可结束，已填写的值和零健�
   const notice = await game.run('入宫', async (messages) => {
     switch (phase++) {
       case 0:
-        assert.match(messages.at(-2)?.content ?? '', /尚缺 预计寿命（lifespan）、身高（heightCm）、角色状态（status）/);
+        assert.match(messages.at(-1)?.content ?? '', /尚缺 预计寿命（lifespan）、身高（heightCm）、角色状态（status）/);
         return done;
       case 1:
         assert.match(messages.at(-1)?.content ?? '', /尚缺 .*lifespan.*heightCm.*status/);
@@ -161,7 +162,7 @@ test('中断后从存档继续当前回合，并能修复字数不足的草稿',
   const game = startGame(t, 3);
   let phase = 0;
   await assert.rejects(game.run('入宫', async (messages) => {
-    if (phase++ === 0) return calls(draft('雨！'), show);
+    if (phase++ === 0) return calls(confirm(), draft('雨！'), show);
     assert.equal(toolResult(messages, show.id).code, 'text_too_short');
     throw new Error('模拟断线');
   }), /模拟断线/);
@@ -173,6 +174,7 @@ test('中断后从存档继续当前回合，并能修复字数不足的草稿',
   const result = await game.run(undefined, async (messages) => {
     if (phase++ === 0) {
       assert.equal(toolResult(messages, show.id).code, 'text_too_short');
+      assert.deepEqual(game.save.session.store.confirmedDrafts, ['scene']);
       return { ...calls(draft('宫门开了。'), show), metrics };
     }
     assert.equal(toolResult(messages, show.id).textNumber, 1);
@@ -194,7 +196,7 @@ test('已发布正文在中断恢复后只保留一份，新正文继续编号',
   await assert.rejects(game.run('进殿', async (messages) => {
     if (!opening) {
       opening = messages;
-      return calls(draft('宫门开了。'), show);
+      return calls(confirm(), draft('宫门开了。'), show);
     }
     assert.deepEqual(messages.slice(0, opening.length), opening);
     assert.equal(toolResult(messages, show.id).textNumber, 1);
@@ -209,7 +211,7 @@ test('已发布正文在中断恢复后只保留一份，新正文继续编号',
     if (!resumed) {
       resumed = true;
       assert.deepEqual(messages, interrupted);
-      return calls(draft('群臣迎上来。'), show);
+      return calls(confirm(), draft('群臣迎上来。'), show);
     }
     assert.equal(toolResult(messages, show.id).textNumber, 2);
     return done;
@@ -220,7 +222,7 @@ test('已发布正文在中断恢复后只保留一份，新正文继续编号',
 test('软重试旧正文在原编号替换内容和统计，并标记旧摘要需要刷新', async (t) => {
   const game = startGame(t);
   let phase = 0;
-  await game.run('赴宴', async () => phase++ === 0 ? calls(draft('宴席开了。'), show) : { ...done, contextTokens: 800 });
+  await game.run('赴宴', async () => phase++ === 0 ? calls(confirm(), draft('宴席开了。'), show) : { ...done, contextTokens: 800 });
   const summarize: Requests['summarize'] = async (summary, entries) => {
     assert.equal(summary, undefined);
     assert.deepEqual(entries, [
@@ -229,7 +231,7 @@ test('软重试旧正文在原编号替换内容和统计，并标记旧摘要�
     return '开席了。';
   };
   phase = 0;
-  await game.run('回宫', async () => phase++ === 0 ? calls(draft('车驾回宫。'), show) : done, { summarize });
+  await game.run('回宫', async () => phase++ === 0 ? calls(confirm(), draft('车驾回宫。'), show) : done, { summarize });
   phase = 0;
   await game.run({ type: 'soft-retry', textIndex: 1, requirements: '加一句钟声' }, async (messages) => {
     if (phase++ === 0) {
@@ -239,8 +241,8 @@ test('软重试旧正文在原编号替换内容和统计，并标记旧摘要�
       assert.ok(reference.content.includes('赴宴'));
       assert.ok(reference.content.includes('宴席开了。'));
       assert.ok(messages.some(({ content }) => content?.includes('加一句钟声')));
-      assert.match(messages.at(-1)?.content ?? '', /^本轮人物记忆/);
-      return { ...calls(draft('钟响，宴席开了。'), show), metrics };
+      assert.ok(messages.every(({ content }) => !content?.startsWith('本轮人物记忆：')));
+      return { ...calls(confirm(), draft('钟响，宴席开了。'), show), metrics };
     }
     assert.equal(toolResult(messages, show.id).textNumber, 1);
     return done;
@@ -266,12 +268,12 @@ test('软重试旧正文在原编号替换内容和统计，并标记旧摘要�
 test('硬重试从保存的检查点恢复草稿、变量、历史和正文，再用原输入生成', async (t) => {
   const game = startGame(t);
   let phase = 0;
-  await game.run('整装', async () => phase++ === 0 ? calls(draft('整装完毕。'), health('80'), show) : done);
+  await game.run('整装', async () => phase++ === 0 ? calls(confirm(), draft('整装完毕。'), health('80'), show) : done);
   const previous = game.save.session;
 
   phase = 0;
   await game.run('出城', async (messages) => {
-    if (phase++ === 0) return calls(draft('城门打开。'), health('65'), show);
+    if (phase++ === 0) return calls(confirm(), draft('城门打开。'), health('65'), show);
     assert.equal(toolResult(messages, show.id).textNumber, 2);
     return done;
   });
@@ -286,7 +288,7 @@ test('硬重试从保存的检查点恢复草稿、变量、历史和正文，�
       assert.deepEqual(game.save.session.store, { ...previous.store, variables: { ...previous.store.variables, turn: 2 } });
       assert.deepEqual(game.save.session.history, previous.history);
       assert.equal(messages[previous.history.flat().length].content, '出城');
-      return calls(draft('出了城门。'), health('"受伤"'), show);
+      return calls(confirm(), draft('出了城门。'), health('"受伤"'), show);
     }
     assert.equal(toolResult(messages, 'write-health').code, 'variable_type_mismatch');
     assert.equal(toolResult(messages, show.id).textNumber, 2);
@@ -296,7 +298,7 @@ test('硬重试从保存的检查点恢复草稿、变量、历史和正文，�
   assert.deepEqual(game.save.session.store.variables.custom, [['health', '80']]);
 });
 
-test('人物记忆更新以工具结果追加，恢复回合时沿用原表，硬重试恢复人物和关系', async (t) => {
+test('人物记忆按需读取，继续本轮和硬重试正确恢复人物及关系', async (t) => {
   const game = startGame(t);
   const update = (...changes: object[]) => toolCall('write', { changes });
   const person = (fields: object) => ({ path: 'characters.shen', fields });
@@ -319,7 +321,8 @@ test('人物记忆更新以工具结果追加，恢复回合时沿用原表，�
       opening = messages;
       assert.deepEqual(messages.slice(0, olderHistory.length), olderHistory);
       assert.equal(messages[olderHistory.length].content, '让他进来');
-      assert.match(messages.at(-1)?.content ?? '', /^本轮人物记忆.*沈卿",null,80.*尊敬/);
+      assert.equal(messages.length, olderHistory.length + 2);
+      assert.doesNotMatch(messages.at(-1)?.content ?? '', /沈卿|尊敬|本轮人物记忆/);
       return calls(update(person({ health: 65 }), relation('担忧')));
     }
     assert.deepEqual(messages.slice(0, opening.length), opening);
@@ -350,60 +353,73 @@ test('人物记忆更新以工具结果追加，恢复回合时沿用原表，�
   assert.deepEqual(game.save.session.store.variables, { ...previous, turn: 2 });
 });
 
-test('出场标记刷新活跃时间，软重试不唤醒，硬重试回滚归档状态，简表不进入历史', async (t) => {
+test('换轮和硬重试都要求重新确认，从旧轮留下的草稿仍可读取', async (t) => {
   const game = startGame(t);
-  const create = toolCall('memory_update', { changes: [{ target: 'person', id: 'queen', fields: {
-    kind: 'female_npc', name: '沈清', socialIdentity: '皇后', weight: 1,
-  } }] });
-  const publish = toolCall('show_text', { key: 'scene', participantIds: ['queen'] });
   let phase = 0;
-  await game.run('设宴', async () => phase++ === 0 ? calls(create, draft('皇后入席。'), publish) : done);
-  for (let turn = 2; turn <= 4; turn++) {
-    const history = game.save.session.history.flat();
-    await game.run('继续', async (messages) => {
-      assert.deepEqual(messages.slice(0, history.length), history);
-      assert.match(messages.at(-1)?.content ?? '', /^本轮人物记忆.*沈清/);
-      assert.equal(messages.filter(({ content }) => content?.startsWith('本轮人物记忆')).length, 1);
-      return done;
-    });
-  }
-  await game.run('歇息', async (messages) => {
-    assert.doesNotMatch(messages.at(-1)?.content ?? '', /沈清/);
-    return done;
-  });
-  game.reload();
-  const archived = game.save.session.store.variables;
-  assert.equal(archived?.turn, 5);
+  await game.run('入宫', async () => phase++ === 0 ? calls(confirm(), draft('宫门开了。')) : done);
+  assert.equal(game.save.session.store.confirmedDrafts, undefined);
+
   phase = 0;
-  await game.run({ type: 'soft-retry', textIndex: 1, requirements: '' }, async () =>
-    phase++ === 0 ? calls(toolCall('memory_read', { target: 'person', id: 'queen' }), publish) : done);
-  assert.deepEqual(game.save.session.store.variables, archived);
-  phase = 0;
-  await game.run('请她回来', async (messages) => {
-    if (phase++ === 0) return calls(draft('她回来了。'), publish);
-    assert.equal(toolResult(messages, publish.id).ok, true);
-    return done;
-  });
+  await assert.rejects(game.run('进殿', async (messages) => {
+    if (phase++ === 0) return calls(show);
+    if (phase === 2) {
+      assert.equal(toolResult(messages, show.id).code, 'scene_participants_required');
+      return calls(confirm());
+    }
+    throw new Error('模拟断线');
+  }), /模拟断线/);
   game.reload();
-  assert.equal(game.save.session.store.variables?.turn, 6);
-  assert.deepEqual(game.save.session.store.variables?.people[1], { ...archived?.people[1], lastActiveTurn: 6 });
-  await game.run({ type: 'hard-retry' }, async (messages) => {
-    assert.doesNotMatch(messages.at(-1)?.content ?? '', /沈清/);
-    assert.deepEqual(game.save.session.store.variables, { ...archived, turn: 6 });
+  assert.deepEqual(game.save.session.store.confirmedDrafts, ['scene']);
+
+  phase = 0;
+  const notice = await game.run({ type: 'hard-retry' }, async (messages) => {
+    if (phase++ === 0) return calls(show);
+    assert.equal(toolResult(messages, show.id).code, 'scene_participants_required');
     return done;
   });
+  assert.match(notice ?? '', /正文未发布.*scene_participants/);
+  assert.deepEqual(game.save.transcript.map(({ kind }) => kind), ['player', 'player']);
+});
+
+test('旧回合续跑时移除开场人物简表，软重试可确认旧文的未建档人物', async (t) => {
+  const game = startGame(t);
+  let phase = 0;
+  await game.run('设宴', async () => phase++ === 0 ? calls(confirm(), draft('宴席开了。'), show) : done);
+  const before = game.save.session.store.variables;
+  const revision = { type: 'soft-retry', textIndex: 1, requirements: '' } as const;
+  await assert.rejects(game.run(revision, async () => { throw new Error('模拟断线'); }), /模拟断线/);
+  const state = game.session.snapshot();
+  assert.ok(state.turn);
+  state.turn.openingMessages.push({ role: 'user', content: '本轮人物记忆：旧档案内容' });
+  await saveMainlineProgress({ ...game.save, session: state });
+  game.reload();
+  phase = 0;
+  await game.run(undefined, async (messages) => {
+    assert.ok(messages.every(({ content }) => !content?.includes('旧档案内容')));
+    if (phase++ === 0) return calls(confirm(['player', '老管家']));
+    if (phase === 2) {
+      const result = toolResult(messages, 'scene_participants');
+      assert.deepEqual(result.ids, ['player']);
+      assert.deepEqual(result.missing, ['老管家']);
+      return calls(draft('老管家说，宴席开了。'), show);
+    }
+    assert.equal(toolResult(messages, show.id).textNumber, 1);
+    return done;
+  });
+  assert.deepEqual(game.save.session.store.variables, before);
+  assert.equal(game.save.transcript[1].content, '老管家说，宴席开了。');
 });
 
 test('软重试可以读人物档案，但拒绝更改人物和关系', async (t) => {
   const game = startGame(t);
   let phase = 0;
-  await game.run('入宫', async () => phase++ === 0 ? calls(draft('宫门开了。'), show) : done);
+  await game.run('入宫', async () => phase++ === 0 ? calls(confirm(), draft('宫门开了。'), show) : done);
   const memory = game.save.session.store.variables;
   const update = toolCall('memory_update', { changes: [{ target: 'person', id: 'player', fields: { health: 20 } }] });
   const read = toolCall('memory_read', { target: 'person', id: 'player' });
   phase = 0;
   await game.run({ type: 'soft-retry', textIndex: 1, requirements: '改写' }, async (messages) => {
-    if (phase++ === 0) return calls(update, read, draft('宫门终于开启。'), show);
+    if (phase++ === 0) return calls(confirm(), update, read, draft('宫门终于开启。'), show);
     assert.match(toolResult(messages, update.id).error, /只读/);
     assert.equal(toolResult(messages, read.id).value.name, settings.userName);
     return done;
@@ -416,10 +432,10 @@ test('软重试可以读人物档案，但拒绝更改人物和关系', async (t
 test('上下文达到 80% 时只压缩较早回合，保留近期历史和阅读区原文', async (t) => {
   const game = startGame(t);
   let phase = 0;
-  await game.run('进殿', async () => phase++ === 0 ? { ...calls(draft('入殿了。'), show), metrics } : done);
+  await game.run('进殿', async () => phase++ === 0 ? { ...calls(confirm(), draft('入殿了。'), show), metrics } : done);
   const oldestEntries = game.save.transcript.map(({ kind, content }) => ({ kind, content }));
   phase = 0;
-  await game.run('议事', async () => phase++ === 0 ? calls(draft('群臣在殿中。'), show) : { ...done, contextTokens: 800 });
+  await game.run('议事', async () => phase++ === 0 ? calls(confirm(), draft('群臣在殿中。'), show) : { ...done, contextTokens: 800 });
   assert.equal(game.save.session.summary, undefined);
 
   let summarized = false;

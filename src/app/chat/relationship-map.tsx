@@ -1,5 +1,5 @@
 import { useId, useLayoutEffect, useMemo, useRef, useState } from 'react';
-import { npcActivity, type MainlineMemoryState } from '../../lib/mainline-memory';
+import type { MainlineMemoryState } from '../../lib/mainline-memory';
 import { layoutRelationshipGraph, personNodeHeight, personNodeWidth } from '../../lib/relationship-graph';
 import { Icon } from '../ui-icon';
 import styles from './relationship-map.module.css';
@@ -71,7 +71,6 @@ function RelationshipMapContents({ memory }: { memory: MainlineMemoryState }) {
   }, [people]);
   const center = people.get(centerId) ?? player;
   const selected = people.get(selectedId) ?? center;
-  const activity = selected.kind === 'player' ? undefined : npcActivity(selected, memory.turn);
   const graph = useMemo(() => layoutRelationshipGraph(memory, center.id), [memory, center.id]);
   const { width, height } = graph;
   const relationships = memory.relationships.filter(({ fromId, toId }) => fromId === selected.id || toId === selected.id);
@@ -119,7 +118,7 @@ function RelationshipMapContents({ memory }: { memory: MainlineMemoryState }) {
           <span>查看人物</span>
           <select value={selected.id} onChange={(event) => selectPerson(event.currentTarget.value)}>
             {memory.people.map((person) => <option key={person.id} value={person.id}>
-              {displayName(person)}{person.kind !== 'player' && npcActivity(person, memory.turn).archived ? '（已归档）' : ''}
+              {displayName(person)}
             </option>)}
           </select>
         </label>
@@ -199,11 +198,6 @@ function RelationshipMapContents({ memory }: { memory: MainlineMemoryState }) {
               <button type="button" className={styles.control} onClick={() => centerOn(selected.id)}>设为中心</button>
             )}
           </div>
-          {activity && (
-            <p className={styles.empty}>
-              {activity.archived ? '已归档' : '活跃'} · 权重 {activity.weight} · {activity.idleTurns} 轮未活跃 / 保留 {activity.retention} 轮
-            </p>
-          )}
           <PersonFields person={selected} />
           <h4>人际关系 <span>{relationships.length}</span></h4>
           {relationships.length ? (

@@ -1,6 +1,6 @@
 import { maxMessageLength } from './llm';
 import { isRecord, type MainlineCall } from './mainline-protocol';
-import { isMemoryTool, participantIds, memorySearchProperties, memoryUpdateProperties } from './mainline-memory';
+import { isMemoryTool, scenePeople, memorySearchProperties, memoryUpdateProperties } from './mainline-memory';
 import { MainlineVariables, type VariableState } from './mainline-variables';
 import type { MainlineSettings } from './mainline-settings';
 
@@ -34,13 +34,18 @@ function variableTools(nsfw: boolean) {
       } },
     }, []),
     defineTool('delete', '传 path 删除关系或自定义变量，或传 kind=draft 和 key 删除草稿。', { path, kind, key }, []),
-    defineTool('show_text', '发布草稿当前的文本并返回正文编号。可以多次调用。', { key, participantIds }, ['key']),
+    defineTool('scene_participants', '为指定草稿查找并确认本段在场人物，返回已建档的 ID。每次发布前必须确认。', { key, people: scenePeople }),
+    defineTool('show_text', '发布已确认在场人物的草稿并返回正文编号。每次发布消耗一次确认。', { key }),
   ];
 }
 
 export const mainlineTools = variableTools(false);
 export const adultMainlineTools = variableTools(true);
-export type MainlineStoreState = { drafts: [string, string][]; variables: VariableState };
+export type MainlineStoreState = { drafts: [string, string][]; variables: VariableState; confirmedDrafts?: string[] };
+
+export function validDraftKey(key: unknown): key is string {
+  return typeof key === 'string' && Boolean(key.trim()) && key.length <= 80;
+}
 
 export type MainlineToolActivity = {
   name: string;
@@ -56,15 +61,24 @@ type ToolResult = {
 
 export class MainlineStore {
   private readonly drafts: Map<string, string>;
+  private readonly confirmedDrafts: Set<string>;
   readonly variables: MainlineVariables;
 
   constructor(private readonly settings: MainlineSettings, state?: MainlineStoreState) {
     this.drafts = new Map(state?.drafts);
+    this.confirmedDrafts = new Set(state?.confirmedDrafts);
     this.variables = new MainlineVariables(settings, state?.variables);
   }
 
   snapshot(): MainlineStoreState {
-    return { drafts: [...this.drafts], variables: this.variables.snapshot() };
+    return {
+      drafts: [...this.drafts], variables: this.variables.snapshot(),
+      ...(this.confirmedDrafts.size ? { confirmedDrafts: [...this.confirmedDrafts] } : {}),
+    };
+  }
+
+  clearSceneConfirmations() {
+    this.confirmedDrafts.clear();
   }
 
   get keys() {
@@ -91,7 +105,7 @@ export class MainlineStore {
       report?.({ name, error: result.ok ? undefined : result.error });
       return result;
     }
-    const draft = name === 'show_text' || args.kind === 'draft';
+    const draft = name === 'show_text' || name === 'scene_participants' || args.kind === 'draft';
     const path = args.path ?? (args.kind === 'variable' && typeof args.key === 'string' ? 'custom.' + args.key : undefined);
     const label = draft ? args.key : path ?? (Array.isArray(args.changes) ? args.changes.map((item) => item?.path).join('、') : args.query);
     const result = draft ? this.applyDraft(name, args, showText, memoryReadOnly) : this.applyVariable(name, args, path, memoryReadOnly);
@@ -102,7 +116,7 @@ export class MainlineStore {
 
   private applyVariable(name: string, args: Record<string, unknown>, path: unknown, readOnly: boolean) {
     if (name === 'search') return this.variables.search(args);
-    if (name === 'read') return this.variables.read(path, readOnly);
+    if (name === 'read') return this.variables.read(path);
     if (name === 'delete') return this.variables.change([{ path, remove: true }], readOnly);
     if (name !== 'write') return { ok: false, error: '没有这个工具。' };
     if (args.changes !== undefined && (path !== undefined || args.fields !== undefined || args.value !== undefined)) {
@@ -113,16 +127,31 @@ export class MainlineStore {
 
   private applyDraft(name: string, args: Record<string, unknown>, showText: (content: string) => number, readOnly: boolean) {
     const { key: id, value } = args;
-    if (typeof id !== 'string' || !id.trim() || id.length > 80 || args.path !== undefined || args.changes !== undefined) {
+    if (!validDraftKey(id) || args.path !== undefined || args.changes !== undefined) {
       return { ok: false, error: '草稿请单独提供有效的 key。' };
     }
+    if (name === 'scene_participants') {
+      this.confirmedDrafts.delete(id);
+      const result = this.variables.records.findScenePeople(args.people);
+      if (!result.ok) return result;
+      const { ids, missing, ambiguous } = result;
+      const errors = [];
+      if (ambiguous.length) errors.push('有多个档案匹配同一姓名或称谓。请用 read 核对候选，再用明确的 ID 重新确认。');
+      if (missing.length && !readOnly) errors.push('有在场人物尚未匹配。请用 search 核对别名，确认无档后用 write 创建 characters.<id>（至少填写 kind 和 name），然后重新确认本段全部人物。');
+      if (errors.length) return { ok: false, error: errors.join(' '), ids, missing, ambiguous };
+      this.confirmedDrafts.add(id);
+      return {
+        ok: true, ids,
+        ...(missing.length ? { missing, note: '软重试的人物档案只读。保留原文中未建档人物的身份与设定；需要补建档案时使用常规回合或硬重试。' } : {}),
+      };
+    }
     if (name === 'show_text') {
-      const participants = readOnly ? undefined : args.participantIds;
-      if (participants !== undefined && !this.variables.records.validParticipants(participants)) {
-        return { ok: false, error: 'participantIds 须为不重复的已建档人物 ID 列表。' };
-      }
       const content = this.drafts.get(id);
       if (!content?.trim()) return { ok: false, error: '草稿不存在或没有可显示的正文。' };
+      if (!this.confirmedDrafts.has(id)) {
+        return { ok: false, code: 'scene_participants_required', draftId: id,
+          error: '请先用 scene_participants 为这个 key 确认本段全部在场人物，再调用 show_text。' };
+      }
       const { minLength } = this.settings;
       if (minLength !== null) {
         const actualLength = content.match(/[\p{L}\p{N}]/gu)?.length ?? 0;
@@ -137,8 +166,9 @@ export class MainlineStore {
           };
         }
       }
-      if (Array.isArray(participants)) this.variables.records.markActive(participants);
-      return { ok: true, draftId: id, textNumber: showText(content) };
+      const textNumber = showText(content);
+      this.confirmedDrafts.delete(id);
+      return { ok: true, draftId: id, textNumber };
     }
 
     if (name === 'write') {
@@ -149,7 +179,10 @@ export class MainlineStore {
     }
     if (!this.drafts.has(id)) return { ok: false, error: '指定的草稿不存在。' };
     if (name === 'read') return { ok: true, value: this.drafts.get(id) };
-    if (name === 'delete') return { ok: this.drafts.delete(id) };
+    if (name === 'delete') {
+      this.confirmedDrafts.delete(id);
+      return { ok: this.drafts.delete(id) };
+    }
     return { ok: false, error: '没有这个草稿操作。' };
   }
 }

@@ -3,6 +3,7 @@ import { isRecord } from './mainline-protocol';
 import { loadVariables } from './mainline-variables';
 import { adultCharacterAge, createMainlineMemory, type PlayerInitialProfile } from './mainline-memory';
 import type { MainlineSessionState } from './mainline-session';
+import { validDraftKey } from './mainline-tools';
 import { maxNameLength, parseMainlineSettings, type MainlineSettings } from './mainline-settings';
 
 export type MainlineSave = {
@@ -26,7 +27,11 @@ function normalizeTurnState(state: MainlineSessionState, transcriptLength: numbe
   if (!Array.isArray(state?.history) || !Array.isArray(state.store?.drafts)) return false;
   const variables = loadVariables(settings, state.store.variables, 'memory' in state.store ? state.store.memory : undefined);
   if (!variables) return false;
-  state.store = { drafts: state.store.drafts, variables };
+  const { drafts, confirmedDrafts } = state.store;
+  state.store = { drafts, variables };
+  if (state.turn && Array.isArray(confirmedDrafts)) {
+    state.store.confirmedDrafts = confirmedDrafts.filter(validDraftKey);
+  }
   return (
     (state.summary === undefined || Boolean(parseMainlineSummary(state.summary))) &&
     (state.summaryEnd === undefined || (Number.isSafeInteger(state.summaryEnd) &&

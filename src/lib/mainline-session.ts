@@ -93,7 +93,12 @@ export class MainlineSession {
     this.summaryEnd = state.summaryEnd ?? 0;
     this.refreshSummary = state.refreshSummary === true;
     this.usage = state.usage;
-    this.turn = state.turn;
+    const turn = state.turn;
+    this.turn = turn && {
+      ...turn,
+      openingMessages: turn.openingMessages.filter((message, index) =>
+        index === 0 || message.role !== 'user' || !message.content.startsWith('本轮人物记忆：')),
+    };
     this.beforeTurn = state.beforeTurn;
   }
 
@@ -129,6 +134,7 @@ export class MainlineSession {
   }
 
   private openTurn({ input, reference }: TurnStart, revision?: Turn['revision']) {
+    this.store.clearSceneConfirmations();
     const playerInput = { role: 'user' as const, content: input };
     const openingMessages: MainlineMessage[] = [
       playerInput,
@@ -139,8 +145,6 @@ export class MainlineSession {
     }
     const missingProfile = revision ? '' : this.missingPlayerProfile();
     if (missingProfile) openingMessages.push({ role: 'user', content: completeProfileInstruction(missingProfile) });
-    // The history keeps the same input, but never accumulates the per-turn tables.
-    openingMessages.push({ role: 'user', content: `本轮人物记忆：${JSON.stringify(this.store.variables.records.openingTable())}` });
     this.turn = {
       messages: [playerInput],
       openingMessages,
@@ -160,6 +164,7 @@ export class MainlineSession {
       history.push(this.turn.messages);
     }
     this.history = history.slice(fittingHistoryStart(history, []));
+    this.store.clearSceneConfirmations();
     this.turn = undefined;
   }
 
@@ -299,7 +304,7 @@ export class MainlineSession {
           return ++textNumber;
         }, (tool) => steps.push({ type: 'tool', tool }), revision !== undefined);
         if (result.draftId !== undefined) {
-          if (result.code === 'text_too_short' && result.error) unpublishedDrafts.set(result.draftId, result.error);
+          if (!result.ok && result.error) unpublishedDrafts.set(result.draftId, result.error);
           else if (result.ok) unpublishedDrafts.delete(result.draftId);
         }
         turn.messages.push({ role: 'tool', tool_call_id: call.id, content: JSON.stringify(result) });
@@ -321,7 +326,7 @@ export class MainlineSession {
         this.closeTurn();
         await checkpoint([]);
         const error = unpublishedDrafts.values().next().value;
-        if (error) return `有 ${unpublishedDrafts.size} 段正文因字数不足未发布。${error}`;
+        if (error) return `有 ${unpublishedDrafts.size} 段正文未发布。${error}`;
         if (revision && !revision.published) return '模型未发布修改后的正文，可以再次软重试。';
         return;
       }

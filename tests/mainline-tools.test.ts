@@ -54,24 +54,30 @@ test('旧存档沿用已存值的类型，变量删除后可以用新类型重�
   assert.equal(store.execute(toolCall('write', { ...target, value: '"未知"' }), neverPublish).ok, true);
 });
 
-test('出场人物 ID 无效或正文未发布时不刷新活跃时间', () => {
-  const store = new MainlineStore({ ...settings, minLength: 3 });
-  assert.ok(store.execute(toolCall('memory_update', { changes: [
-    { target: 'person', id: 'yun', fields: { kind: 'female_npc', name: '李芸' } },
-  ] }), neverPublish).ok);
-  store.variables.records.advanceTurn();
-  const before = store.variables.records.snapshot();
-  const draft = (value: string) => toolCall('write', { kind: 'draft', key: 'scene', value });
-  const publish = (participantIds: unknown) => toolCall('show_text', { key: 'scene', participantIds });
-  assert.ok(store.execute(draft('她来'), neverPublish).ok);
-  assert.equal(store.execute(publish(['yun']), neverPublish).ok, false);
-  assert.ok(store.execute(draft('她来了'), neverPublish).ok);
-  for (const ids of ['yun', ['yun', 'missing'], ['yun', 'yun']]) {
-    assert.equal(store.execute(publish(ids), neverPublish).ok, false);
-  }
-  assert.deepEqual(store.variables.records.snapshot(), before);
-  assert.ok(store.execute(publish(['yun']), () => 1).ok);
-  assert.deepEqual(store.variables.records.snapshot().people[1], { ...before.people[1], lastActiveTurn: 1 });
+test('正文发布要求确认本段人物，查无档案时引导建档并重新确认', () => {
+  const store = new MainlineStore(settings);
+  const run = (name: string, args: object, publish = neverPublish as () => number) => store.execute(toolCall(name, args), publish);
+  assert.ok(run('write', { kind: 'draft', key: 'scene', value: '李芸进门。' }).ok);
+  assert.ok(run('write', { kind: 'draft', key: 'other', value: '雨停了。' }).ok);
+  const confirm = (people: unknown) => run('scene_participants', { key: 'scene', people });
+  const show = { key: 'scene' };
+  assert.equal(run('show_text', { ...show, participantIds: ['player'] }).code, 'scene_participants_required');
+  for (const people of ['李芸', [''], [1]]) assert.equal(confirm(people).ok, false);
+  const missing = confirm(['player', '李芸']);
+  assert.equal(missing.ok, false);
+  assert.match(missing.error ?? '', /write.*characters/);
+  assert.deepEqual(missing.ids, ['player']);
+  assert.deepEqual(missing.missing, ['李芸']);
+  assert.equal(run('show_text', show).code, 'scene_participants_required');
+
+  assert.ok(run('write', { path: 'characters.yun', fields: { kind: 'female_npc', name: '李芸' } }).ok);
+  assert.equal(run('show_text', show).code, 'scene_participants_required');
+  assert.deepEqual(confirm(['player', '李芸']), { ok: true, ids: ['player', 'yun'] });
+  assert.equal(run('show_text', { key: 'other' }).code, 'scene_participants_required');
+  assert.ok(run('show_text', show, () => 1).ok);
+  assert.equal(run('show_text', show).code, 'scene_participants_required');
+  assert.deepEqual(confirm([]), { ok: true, ids: [] });
+  assert.ok(run('show_text', show, () => 2).ok);
 });
 
 test('草稿保存纯文本，发布只计 Unicode 字母和数字', () => {
@@ -80,6 +86,7 @@ test('草稿保存纯文本，发布只计 Unicode 字母和数字', () => {
   const show = toolCall('show_text', { key: target.key });
   assert.equal(store.execute(show, neverPublish).ok, false);
   assert.equal(store.execute(toolCall('write', { ...target, value: '「雨1！🌧」' }), neverPublish).ok, true);
+  assert.ok(store.execute(toolCall('scene_participants', { key: target.key, people: [] }), neverPublish).ok);
   const short = store.execute(show, neverPublish);
   assert.ok('code' in short);
   assert.equal(short.code, 'text_too_short');

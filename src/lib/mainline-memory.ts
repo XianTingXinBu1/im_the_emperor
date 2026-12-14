@@ -8,9 +8,6 @@ const maxPeople = 150;
 const maxRelationships = 400;
 const maxChanges = 12;
 const searchPageSize = 8;
-const defaultWeight = 3;
-const retentionTurns = [3, 6, 12, 24, 48];
-const tableBudget = 48_000;
 export const maxPersonDescriptionLength = 600;
 export const adultCharacterAge = 18;
 const personKinds = ['player', 'female_npc', 'male_npc'] as const;
@@ -49,9 +46,9 @@ const fieldSchemas: Record<FieldRule, object> = {
 };
 
 const memoryId = { type: 'string', pattern: idPattern.source, description: '稳定 ID，使用小写英文、数字、下划线或连字符。' };
-export const participantIds = {
-  type: 'array', items: memoryId, uniqueItems: true, maxItems: maxPeople,
-  description: '本段实际出场的已建档人物 ID。即使只使用称谓或代词也要列出。',
+export const scenePeople = {
+  type: 'array', items: { type: 'string', maxLength: maxPersonDescriptionLength }, maxItems: maxPeople,
+  description: '本段实际在场的人的姓名、明确称谓或稳定 ID。包含在场主角；场景无人时传空数组。',
 };
 const memoryTarget = { type: 'string', enum: ['person', 'relationship'] };
 
@@ -80,7 +77,6 @@ export function memoryUpdateProperties(nsfw: boolean) {
             description: '只填需要修改的字段。新 NPC 须填 kind 和 name。新关系须填 kind、fromId 和 toId。',
             properties: {
               ...editableFields,
-              weight: { type: 'integer', minimum: 1, maximum: retentionTurns.length, description: 'NPC 剧情重要性，默认 3，数值越高保留越久。' },
               kind: { type: 'string', enum: [...personKinds, ...relationshipKinds] },
               name: { type: 'string', maxLength: maxNameLength },
               fromId: memoryId,
@@ -99,7 +95,6 @@ type PersonKind = typeof personKinds[number];
 type Fields<T> = { [K in keyof T]?: (T[K] extends 'text' ? string : number) | null };
 type Person = {
   [K in PersonKind]: { id: string; kind: K; name: string } & Fields<typeof personFields[K] & typeof adultFields[K]>
-    & (K extends 'player' ? {} : { weight?: number; lastActiveTurn?: number })
 }[PersonKind];
 
 type RelationshipKind = typeof relationshipKinds[number];
@@ -113,13 +108,6 @@ type Relationship = {
 };
 
 export type MainlineMemoryState = { version: 1; turn?: number; people: Person[]; relationships: Relationship[] };
-
-export function npcActivity(person: Exclude<Person, { kind: 'player' }>, turn = 0) {
-  const weight = person.weight ?? defaultWeight;
-  const idleTurns = turn - (person.lastActiveTurn ?? 0);
-  const retention = retentionTurns[weight - 1];
-  return { weight, idleTurns, retention, archived: idleTurns > retention };
-}
 
 export type PlayerInitialProfile = Fields<typeof personFields.player>;
 
@@ -162,7 +150,7 @@ function validateField(value: unknown, rule: FieldRule) {
   return Number.isSafeInteger(value) && value >= 0 && (rule !== 'health' || value <= 100);
 }
 
-function validatePerson(value: unknown, settings: MemorySettings, turn = 0): string | undefined {
+function validatePerson(value: unknown, settings: MemorySettings): string | undefined {
   if (!isRecord(value) || !validId(value.id) || !personKind(value.kind) || !validText(value.name, maxNameLength)) {
     return '人物须有有效的 ID、类别和姓名。';
   }
@@ -173,14 +161,6 @@ function validatePerson(value: unknown, settings: MemorySettings, turn = 0): str
   const rules: Record<string, FieldRule> = { ...personFields[value.kind], ...adultRules };
   for (const [field, entry] of Object.entries(value)) {
     if (field === 'id' || field === 'kind' || field === 'name') continue;
-    if (value.kind !== 'player' && field === 'weight') {
-      if (typeof entry !== 'number' || !Number.isInteger(entry) || entry < 1 || entry > retentionTurns.length) return 'NPC 权重须为 1–5 的整数。';
-      continue;
-    }
-    if (value.kind !== 'player' && field === 'lastActiveTurn') {
-      if (typeof entry !== 'number' || !Number.isSafeInteger(entry) || entry < 0 || entry > turn) return '人物活跃回合无效。';
-      continue;
-    }
     if (!Object.hasOwn(rules, field)) return `当前人物类别不支持字段 ${field.slice(0, 48)}。`;
     if (Object.hasOwn(adultRules, field) && (!settings.nsfw ||
         (entry !== null && (typeof value.age !== 'number' || value.age < adultCharacterAge)))) {
@@ -211,27 +191,31 @@ function relationshipKey({ kind, fromId, toId, label }: Relationship) {
   return JSON.stringify([kind, ...endpoints, kind === 'role' || kind === 'bond' ? label?.trim().toLowerCase() : null]);
 }
 
-export function isMainlineMemoryState(value: unknown, settings: MemorySettings): value is MainlineMemoryState {
+export function parseMainlineMemoryState(value: unknown, settings: MemorySettings): MainlineMemoryState | undefined {
   if (!isRecord(value) || value.version !== 1 || !Array.isArray(value.people) || !Array.isArray(value.relationships) ||
-      value.people.length > maxPeople || value.relationships.length > maxRelationships) return false;
+      value.people.length > maxPeople || value.relationships.length > maxRelationships) return;
   const turn = value.turn === undefined ? 0 : value.turn;
-  if (typeof turn !== 'number' || !Number.isSafeInteger(turn) || turn < 0) return false;
+  if (typeof turn !== 'number' || !Number.isSafeInteger(turn) || turn < 0) return;
   const people = new Map<string, Person>();
   for (const entry of value.people) {
-    if (validatePerson(entry, settings, turn) || people.has(entry.id)) return false;
-    people.set(entry.id, entry);
+    if (!isRecord(entry)) return;
+    // Old saves include activity metadata that is no longer used.
+    const { weight: _weight, lastActiveTurn: _lastActiveTurn, ...profile } = entry;
+    const person = profile as Person;
+    if (validatePerson(person, settings) || people.has(person.id)) return;
+    people.set(person.id, person);
   }
-  if (!people.has(playerId)) return false;
-  const ids = new Set<string>();
+  if (!people.has(playerId)) return;
+  const relationships = new Map<string, Relationship>();
   const keys = new Set<string>();
   for (const entry of value.relationships) {
-    if (validateRelationship(entry, people) || ids.has(entry.id)) return false;
+    if (validateRelationship(entry, people) || relationships.has(entry.id)) return;
     const key = relationshipKey(entry);
-    if (keys.has(key)) return false;
-    ids.add(entry.id);
+    if (keys.has(key)) return;
+    relationships.set(entry.id, entry);
     keys.add(key);
   }
-  return true;
+  return { version: 1, turn, people: [...people.values()], relationships: [...relationships.values()] };
 }
 
 function involves(relationship: Relationship, id: string) {
@@ -262,9 +246,7 @@ export class MainlineMemory {
 
   constructor(private readonly settings: MemorySettings, state = createMainlineMemory(settings)) {
     this.turn = state.turn ?? 0;
-    this.people = new Map(state.people.map((person) => [person.id, person.kind === 'player' ? person : {
-      weight: defaultWeight, lastActiveTurn: 0, ...person,
-    }]));
+    this.people = new Map(state.people.map((person) => [person.id, person]));
     this.relationships = new Map(state.relationships.map((relationship) => [relationship.id, relationship]));
   }
 
@@ -281,68 +263,35 @@ export class MainlineMemory {
     this.turn++;
   }
 
-  validParticipants(ids: unknown): ids is string[] {
-    return Array.isArray(ids) && ids.length <= maxPeople && new Set(ids).size === ids.length &&
-      ids.every((id) => typeof id === 'string' && this.people.has(id));
-  }
-
-  markActive(ids: Iterable<string>) {
-    for (const id of ids) {
-      const person = this.people.get(id);
-      if (person && person.kind !== 'player') this.people.set(id, { ...person, lastActiveTurn: this.turn });
+  findScenePeople(references: unknown) {
+    if (!Array.isArray(references) || references.length > maxPeople ||
+        !references.every((reference): reference is string => validText(reference)) || JSON.stringify(references).length > maxMessageLength) {
+      return failure('people 须为姓名、称谓或 ID 的数组，且须在长度限制内。');
     }
-  }
-
-  openingTable() {
-    const active = [...this.people.values()].filter((person) =>
-      person.kind === 'player' || !npcActivity(person, this.turn).archived);
-    const ids = new Set(active.map(({ id }) => id));
-    const links = [...this.relationships.values()].filter(({ fromId, toId }) => ids.has(fromId) && ids.has(toId));
-    // The protocol counts JSON-escaped messages. Shorten descriptions before omitting any links.
-    const build = (limit: number) => {
-      const brief = (text?: string | null) => text && limit ? text.slice(0, limit) : null;
-      const rows = active.map((p) => {
-        const profile = p.kind === 'female_npc' ? p : undefined;
-        const row = [p.id, p.kind, limit ? p.name : p.name.slice(0, 16), p.age ?? null, p.health ?? null,
-          p.kind === 'player' ? null : brief(p.socialIdentity), p.lifespan ?? null, 'heightCm' in p ? p.heightCm ?? null : null,
-          p.kind === 'player' ? p.status ?? null : brief(profile?.status), p.kind === 'player' ? null : p.weight,
-          brief(profile?.personality), brief(profile?.appearance), brief(profile?.speechStyle)];
-        if (!this.settings.nsfw || !limit) return row;
-        const details = Object.entries(p).filter(([key, value]) => value != null && Object.hasOwn(adultFields[p.kind], key))
-          .map(([key, value]) => [key, typeof value === 'string' ? brief(value) : value]);
-        return [...row, details.length ? Object.fromEntries(details) : null];
-      });
-      const relationships = links.map((r) => [r.id, r.fromId, r.toId, r.kind, brief(r.label), brief(r.notes)]);
-      return {
-        people: { columns: ['id', 'kind', 'name', 'age', 'health', 'socialIdentity', 'lifespan', 'heightCm', 'status',
-          'weight', 'personality', 'appearance', 'speechStyle', ...(this.settings.nsfw && limit ? ['privateFields'] : [])], rows },
-        relationships: { columns: ['id', 'fromId', 'toId', 'kind', 'label', 'notes'], rows: relationships, omitted: 0 },
-      };
-    };
-    const size = (data: unknown) => JSON.stringify(JSON.stringify(data)).length;
-    for (const limit of [120, 60, 24]) {
-      const table = build(limit);
-      if (size(table) <= tableBudget) return table;
+    const ids = new Set<string>();
+    const missing: string[] = [];
+    const ambiguous: { reference: string; ids: string[]; total: number }[] = [];
+    const people = [...this.people.values()];
+    for (const reference of new Set(references.map((entry) => entry.trim()))) {
+      const query = reference.toLowerCase();
+      if (this.people.has(query)) {
+        ids.add(query);
+        continue;
+      }
+      const matches = people.filter((person) => person.name.trim().toLowerCase() === query ||
+        (person.kind !== 'player' && person.socialIdentity?.trim().toLowerCase() === query));
+      if (matches.length === 1) ids.add(matches[0].id);
+      else if (matches.length === 0) missing.push(reference);
+      else ambiguous.push({ reference, ids: matches.slice(0, searchPageSize).map(({ id }) => id), total: matches.length });
     }
-    let table = build(12);
-    if (size(table.people) > tableBudget - 512) table = build(0);
-    const rows = table.relationships.rows;
-    table.relationships.rows = [];
-    let remaining = tableBudget - size(table) - 8;
-    for (const row of rows) {
-      remaining -= size(row);
-      if (remaining < 0) break;
-      table.relationships.rows.push(row);
-    }
-    table.relationships.omitted = rows.length - table.relationships.rows.length;
-    return table;
+    return { ok: true as const, ids: [...ids], missing, ambiguous };
   }
 
   execute(name: MemoryTool, args: unknown, readOnly: boolean) {
     if (!isRecord(args)) return failure('记忆工具参数须为 JSON 对象。');
     switch (name) {
       case 'memory_search': return this.search(args);
-      case 'memory_read': return this.read(args, readOnly);
+      case 'memory_read': return this.read(args);
       case 'memory_update': return readOnly ? failure('软重试期间人物记忆只读。') : this.update(args.changes);
     }
   }
@@ -357,8 +306,7 @@ export class MainlineMemory {
     if (target === undefined || target === 'person') {
       for (const person of this.people.values()) {
         if (personId && person.id !== personId) continue;
-        const fields = Object.entries(person).filter(([key]) => key !== 'lastActiveTurn' && key !== 'weight');
-        const match = snippet([person.name, ...fields.map(([, value]) => value)], keyword);
+        const match = snippet([person.name, ...Object.values(person)], keyword);
         if (match !== undefined) hits.push(['person', person.id, match, null, null]);
       }
     }
@@ -381,20 +329,17 @@ export class MainlineMemory {
       nextOffset: next < hits.length ? next : null };
   }
 
-  read({ target, id }: Record<string, unknown>, readOnly: boolean, field?: string) {
+  read({ target, id }: Record<string, unknown>, field?: string) {
     if (!validId(id) || (target !== 'person' && target !== 'relationship')) return failure('请提供记录类别和有效的 ID。');
     if (target === 'relationship') {
       const relationship = this.relationships.get(id);
       if (!relationship) return failure('找不到该关系。');
       if (field && !Object.hasOwn(relationship, field)) return failure('关系字段不存在或尚未填写。');
-      if (!readOnly) this.markActive([relationship.fromId, relationship.toId]);
       return { ok: true as const, value: field ? Reflect.get(relationship, field) : relationship };
     }
-    const current = this.people.get(id);
-    if (!current) return failure('找不到该人物。');
-    if (field && field !== 'spouseIds' && !Object.hasOwn(current, field)) return failure('人物字段不存在或尚未填写。');
-    if (!readOnly) this.markActive([id]);
-    const person = this.people.get(id)!;
+    const person = this.people.get(id);
+    if (!person) return failure('找不到该人物。');
+    if (field && field !== 'spouseIds' && !Object.hasOwn(person, field)) return failure('人物字段不存在或尚未填写。');
     const spouseIds = [...this.relationships.values()].filter((item) => item.kind === 'spouse' && involves(item, id))
       .map(({ fromId, toId }) => fromId === id ? toId : fromId);
     const record = { ...person, spouseIds };
@@ -407,7 +352,6 @@ export class MainlineMemory {
     const people = new Map(this.people);
     const relationships = new Map(this.relationships);
     const changed = new Set<string>();
-    const active = new Set<string>();
     const results = [];
     for (const change of changes) {
       if (!isRecord(change) || (change.target !== 'person' && change.target !== 'relationship') || !validId(change.id) ||
@@ -421,8 +365,6 @@ export class MainlineMemory {
       if (remove === true) {
         const removed = relationships.get(id);
         if (target !== 'relationship' || fields !== undefined || !removed) return failure('只能删除一条已存在的关系。');
-        active.add(removed.fromId);
-        active.add(removed.toId);
         relationships.delete(id);
         results.push({ target, id, removed: true });
         continue;
@@ -435,12 +377,10 @@ export class MainlineMemory {
         if (previous && Object.hasOwn(fields, 'kind') && fields.kind !== previous.kind) {
           return failure(`${id} 的人物类别不能修改。`);
         }
-        if (Object.hasOwn(fields, 'lastActiveTurn')) return failure('活跃回合由系统维护。');
-        const person = { ...(previous ?? { weight: defaultWeight }), ...fields, id };
-        const error = validatePerson(person, this.settings, this.turn);
+        const person = { ...previous, ...fields, id };
+        const error = validatePerson(person, this.settings);
         if (error) return failure(`${id}：${error}`);
         people.set(id, person as Person);
-        active.add(id);
         results.push({ target, id, fields });
       } else {
         const item = { ...relationships.get(id), ...fields, id } as Relationship;
@@ -448,8 +388,6 @@ export class MainlineMemory {
           [item.fromId, item.toId] = [item.toId, item.fromId];
         }
         relationships.set(id, item);
-        active.add(item.fromId);
-        active.add(item.toId);
         results.push({ target, id, fields: item });
       }
     }
@@ -464,7 +402,6 @@ export class MainlineMemory {
     }
     this.people = people;
     this.relationships = relationships;
-    this.markActive(active);
     return { ok: true as const, changes: results };
   }
 }

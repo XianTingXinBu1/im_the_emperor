@@ -60,7 +60,7 @@ test('非法路径、越界数值、关系缺人、重复字段和只读限制�
   assert.equal(run('read', { path: treasury.path }).ok, false);
 });
 
-test('NSFW 档有已填资料才在新开场列出，未成年和关闭开关时不能写入', () => {
+test('NSFW 档案可按需读取已填字段，未成年和关闭开关时不能写入', () => {
   for (const nsfw of [false, true]) {
     const { store, run } = game(nsfw);
     assert.ok(run('write', doctor).ok);
@@ -68,10 +68,9 @@ test('NSFW 档有已填资料才在新开场列出，未成年和关闭开关时
     assert.equal(update(17).ok, false);
     assert.equal(update(26).ok, nsfw);
     const restored = new MainlineStore({ ...settings, nsfw }, JSON.parse(JSON.stringify(store.snapshot())));
-    const { people } = restored.variables.records.openingTable();
-    const column = people.columns.indexOf('privateFields');
-    if (nsfw) assert.deepEqual(people.rows[1][column], { cupSize: 'B' });
-    else assert.equal(column, -1);
+    const result = restored.execute(toolCall('read', { path: 'characters.yun.cupSize' }), () => assert.fail('不应发布正文'));
+    assert.equal(result.ok, nsfw);
+    assert.equal(result.value, nsfw ? 'B' : undefined);
   }
 });
 
@@ -79,12 +78,17 @@ test('旧人物表和带点号的旧变量名连同回滚点迁移，保存后�
   const storage = installSaveStorage(t);
   const save = createMainlineSave(settings, initialProfile);
   const { custom: _, ...memory } = save.session.store.variables;
+  const legacyPerson = { id: 'shen', kind: 'male_npc' as const, name: '沈衡', weight: 4, lastActiveTurn: 0 };
+  memory.people.push(legacyPerson);
+  memory.relationships.push({ id: 'role', kind: 'role', fromId: 'shen', toId: 'player', label: '臣属' });
   const old = { store: { drafts: [], variables: [['player.health', '11']], memory }, history: [] };
   const key = storage.key(0)!;
   storage.setItem(key, JSON.stringify({ ...save, transcript: [{ kind: 'player', content: '入宫' }],
     session: { ...old, beforeTurn: { state: old, start: { input: '入宫' }, transcriptIndex: 0 } } }));
   const loaded = loadMainlineSave(save.id);
   assert.deepEqual(loaded.session.store, loaded.session.beforeTurn?.state.store);
+  assert.deepEqual(loaded.session.store.variables.people[1], { id: 'shen', kind: 'male_npc', name: '沈衡' });
+  assert.deepEqual(loaded.session.store.variables.relationships, memory.relationships);
   const store = new MainlineStore(settings, loaded.session.store);
   const read = (path: string) => store.execute(toolCall('read', { path }), () => 0).value;
   assert.equal(read('player.health'), initialProfile.health);
