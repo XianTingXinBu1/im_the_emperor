@@ -327,6 +327,11 @@
 }
 
 .menu h2 { margin: 0 0 18px; font: 600 1.35rem/1.4 var(--serif); color: var(--gold); }
+.variables { margin: 12px 0 18px; font-size: .875rem; overflow-wrap: anywhere; }
+.variables summary { cursor: pointer; color: var(--gold); }
+.variables dl { max-height: 35dvh; overflow: auto; margin: 6px 0; }
+.variables dt { color: var(--jade); }
+.variables dd { margin: 0 0 6px; white-space: pre-wrap; }
 .menuActions { display: grid; gap: 8px; }
 .menuActions :is(a, button) {
   display: grid;

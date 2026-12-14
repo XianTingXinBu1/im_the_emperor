@@ -45,7 +45,7 @@ function previewArguments(raw: string) {
     // A chunk can end with a brace before the arguments are complete.
   }
   const preview: Record<string, unknown> = {};
-  const fields = /(?:^\s*\{|,)\s*"(kind|key|id|personId)"\s*:\s*("(?:[^"\\]|\\.)*")/g;
+  const fields = /(?:^\s*\{|,)\s*"(kind|key|id|personId|path|query)"\s*:\s*("(?:[^"\\]|\\.)*")/g;
   for (const [, field, encoded] of raw.slice(0, 1024).matchAll(fields)) {
     try {
       preview[field] = JSON.parse(encoded);
@@ -99,6 +99,7 @@ export async function readChatCompletionStream(response: IncomingMessage, report
     const delta = choice.delta;
     if (!isRecord(delta)) continue;
 
+    if (delta.refusal) throw new ChatCompletionStreamError('模型服务拒绝了本次请求，未生成主线内容。');
     content = appendString(content, delta.content);
     if (typeof delta.reasoning_content === 'string') {
       reasoningContent = appendString(reasoningContent ?? '', delta.reasoning_content);
@@ -146,10 +147,10 @@ export async function readChatCompletionStream(response: IncomingMessage, report
       }
       const args = previewArguments(tool.function.arguments);
       const key = tool.function.name === 'memory_read' ? args.id
-        : tool.function.name === 'memory_search' ? args.personId : args.key;
+        : tool.function.name === 'search' ? args.query ?? args.personId : args.path ?? args.key;
       const preview = {
         name: knownTools.has(tool.function.name) ? tool.function.name : '',
-        kind: args.kind === 'draft' || args.kind === 'variable' ? args.kind : undefined,
+        kind: args.kind === 'draft' ? 'draft' : args.kind === 'variable' || args.path || args.changes ? 'variable' : undefined,
         key: typeof key === 'string' ? key.slice(0, 80) : undefined,
       } as const;
       const received = tool.function.arguments.length;

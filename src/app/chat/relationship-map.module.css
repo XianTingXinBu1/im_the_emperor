@@ -55,15 +55,15 @@
 .legend { display: flex; justify-content: center; flex-wrap: wrap; gap: 4px 15px; padding: 9px; color: var(--muted); font-size: .75rem; }
 .legendItem { display: inline-flex; align-items: center; gap: 6px; }
 
-[data-kind='spouse'].edge, [data-kind='spouse'].legendLine, [data-kind='spouse'].relationLabel { color: #e0a595; }
-[data-kind='role'].edge, [data-kind='role'].legendLine, [data-kind='role'].relationLabel { color: #e1bb76; }
-[data-kind='bond'].edge, [data-kind='bond'].legendLine, [data-kind='bond'].relationLabel { color: #a6c29c; }
-[data-kind='attitude'].edge, [data-kind='attitude'].legendLine, [data-kind='attitude'].relationLabel { color: #a4bdce; }
+[data-kind='spouse'].arrow, [data-kind='spouse'].edge, [data-kind='spouse'].legendLine, [data-kind='spouse'].relationLabel { color: #e0a595; }
+[data-kind='role'].arrow, [data-kind='role'].edge, [data-kind='role'].legendLine, [data-kind='role'].relationLabel { color: #e1bb76; }
+[data-kind='bond'].arrow, [data-kind='bond'].edge, [data-kind='bond'].legendLine, [data-kind='bond'].relationLabel { color: #a6c29c; }
+[data-kind='attitude'].arrow, [data-kind='attitude'].edge, [data-kind='attitude'].legendLine, [data-kind='attitude'].relationLabel { color: #a4bdce; }
 
-.legendLine, .edge { height: 0; border-block-start: 1px solid currentColor; }
+.legendLine { height: 0; border-block-start: 1px solid currentColor; }
 .legendLine { position: relative; width: 15px; }
-:is(.edge, .legendLine)[data-kind='attitude'] { border-block-start-style: dashed; }
-:is(.edge, .legendLine)[data-direction]::after {
+.legendLine[data-kind='attitude'] { border-block-start-style: dashed; }
+.legendLine[data-direction]::after {
   position: absolute;
   top: -1px;
   width: 6px;
@@ -72,8 +72,7 @@
   border-width: 1px 1px 0 0;
   content: '';
 }
-:is(.edge, .legendLine)[data-direction='out']::after { right: 0; transform: translateY(-50%) rotate(45deg); }
-.edge[data-direction='in']::after { left: 0; transform: translateY(-50%) rotate(-135deg); }
+.legendLine[data-direction='out']::after { right: 0; transform: translateY(-50%) rotate(45deg); }
 
 .viewport { min-width: 0; min-height: 0; overflow: auto; overscroll-behavior: contain; }
 .plot {
@@ -83,7 +82,10 @@
   background: radial-gradient(circle, #18343c 0%, transparent 68%), radial-gradient(circle, #ecc79236 1px, transparent 1px) center / 19px 19px;
 }
 .origin { position: absolute; top: 50%; left: 50%; }
-.edge { position: absolute; transform-origin: left top; }
+.links { position: absolute; transform: translate(-50%, -50%); overflow: visible; pointer-events: none; }
+.edge { fill: none; stroke: currentColor; stroke-width: 2; }
+.edge[data-kind='attitude'] { stroke-dasharray: 5 3; }
+.arrow { fill: currentColor; }
 .edge[data-dimmed='true'] { opacity: .32; }
 
 .node {

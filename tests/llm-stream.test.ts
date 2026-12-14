@@ -57,6 +57,8 @@ test('流式响应对中断和无效数据报告错误', async () => {
   const partial = event({ choices: [{ delta: { content: '断在这里' } }] });
   await assert.rejects(readChatCompletionStream(stream([partial]), ignore), { name: 'Error', message: /回复中断/ });
   await assert.rejects(readChatCompletionStream(stream(['data: {\n\n']), ignore), ChatCompletionStreamError);
+  const refused = event({ choices: [{ delta: { refusal: 'refused' }, finish_reason: 'stop' }] });
+  await assert.rejects(readChatCompletionStream(stream([refused]), ignore), /模型服务拒绝/);
 });
 
 test('主线协议要求每个工具调用都按顺序对应结果并保留服务推理数据', () => {

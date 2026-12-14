@@ -10,7 +10,7 @@ const summaryPrefix = '较早回合的剧情摘要：\n';
 const maxProfilePrompts = 2;
 
 function completeProfileInstruction(fields: string) {
-  return `主角档案尚缺 ${fields}。请根据玩家设定和剧情确定具体值，并调用 memory_update 写入 target 为 person、id 为 player 的档案。沿用已填写的值，全部补齐后才能结束本轮。`;
+  return `主角档案尚缺 ${fields}。请根据玩家设定和剧情确定具体值，并调用 write，传 path="player" 和 fields 补齐档案。沿用已填写的值，全部补齐后才能结束本轮。`;
 }
 
 type ContextUsage = Pick<LlmConfig, 'baseUrl' | 'model'> & { tokens: number };
@@ -125,23 +125,24 @@ export class MainlineSession {
   }
 
   private missingPlayerProfile() {
-    return this.store.memory.missingPlayerProfileFields.map(([key, label]) => `${label}（${key}）`).join('、');
+    return this.store.variables.records.missingPlayerProfileFields.map(([key, label]) => `${label}（${key}）`).join('、');
   }
 
   private openTurn({ input, reference }: TurnStart, revision?: Turn['revision']) {
-    const memory = this.store.memory.openingTable(reference?.playerInput ? reference.playerInput + '\n' + input : input);
+    const playerInput = { role: 'user' as const, content: input };
     const openingMessages: MainlineMessage[] = [
-      { role: 'user', content: `可用草稿 ID 和变量名称：${JSON.stringify(this.store.keys)}` },
-      { role: 'user', content: `本轮人物记忆：${JSON.stringify(memory)}` },
+      playerInput,
+      { role: 'user', content: `可用草稿 ID 和自定义变量路径：${JSON.stringify(this.store.keys)}` },
     ];
     if (reference) {
       openingMessages.push({ role: 'user', content: `待修订正文资料：${JSON.stringify(reference)}` });
     }
     const missingProfile = revision ? '' : this.missingPlayerProfile();
     if (missingProfile) openingMessages.push({ role: 'user', content: completeProfileInstruction(missingProfile) });
-    openingMessages.push({ role: 'user', content: reference ? input : `请开始工作流，本轮用户输入：${input}。` });
+    // The history keeps the same input, but never accumulates the per-turn tables.
+    openingMessages.push({ role: 'user', content: `本轮人物记忆：${JSON.stringify(this.store.variables.records.openingTable())}` });
     this.turn = {
-      messages: [{ role: 'user', content: input }],
+      messages: [playerInput],
       openingMessages,
       toolCount: 0,
       unpublishedDrafts: [],
@@ -182,12 +183,14 @@ export class MainlineSession {
       this.summaryEnd = state.summaryEnd ?? 0;
       this.refreshSummary = state.refreshSummary === true;
       this.usage = state.usage;
+      this.store.variables.records.advanceTurn();
       this.openTurn(start);
       await checkpoint([{ kind: 'player', content: start.input }], { type: 'truncate', index: transcriptIndex });
     } else if (typeof input === 'string') {
       this.closeTurn();
       const start = { input };
       this.beforeTurn = { state: this.snapshotTurnState(), start, transcriptIndex: requests.transcript().length };
+      this.store.variables.records.advanceTurn();
       this.openTurn(start);
       await checkpoint([{ kind: 'player', content: input }]);
     } else if (input?.type === 'soft-retry') {
@@ -295,8 +298,8 @@ export class MainlineSession {
           published.push(entry);
           return ++textNumber;
         }, (tool) => steps.push({ type: 'tool', tool }), revision !== undefined);
-        if ('draftId' in result && result.draftId !== undefined) {
-          if (result.code === 'text_too_short') unpublishedDrafts.set(result.draftId, result.error);
+        if (result.draftId !== undefined) {
+          if (result.code === 'text_too_short' && result.error) unpublishedDrafts.set(result.draftId, result.error);
           else if (result.ok) unpublishedDrafts.delete(result.draftId);
         }
         turn.messages.push({ role: 'tool', tool_call_id: call.id, content: JSON.stringify(result) });

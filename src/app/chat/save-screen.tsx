@@ -189,7 +189,9 @@ export function CreateSave() {
               />
               启用 NSFW 内容
             </label>
-            <p id="nsfw-hint" className={styles.hint}>默认关闭。角色年龄满 {adultCharacterAge} 岁后可开启。</p>
+            <p id="nsfw-hint" className={styles.hint} aria-live="polite">{nsfw
+              ? '本档已开启成人创作指令和成年角色私密字段，实际输出取决于模型服务。'
+              : `默认关闭。角色年龄满 ${adultCharacterAge} 岁后可开启。`}</p>
           </div>
         </fieldset>
         {error && <p className={styles.error} role="alert">{error}</p>}
@@ -305,6 +307,7 @@ export function LoadSaves() {
                   <Link className={styles.saveLink} href={chatHref(id)} aria-label={`继续游戏 ${label}`}>
                     <div className={styles.saveDetails}>
                       <h2>{label}</h2>
+                      {settings.nsfw && <span>NSFW 已开启</span>}
                       {name && <p>{defaultName}</p>}
                       <time dateTime={new Date(updatedAt).toISOString()}>{saveDate.format(updatedAt)}</time>
                     </div>

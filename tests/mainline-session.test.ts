@@ -51,7 +51,7 @@ function draft(value: string) {
 }
 
 function health(value: string) {
-  return toolCall('write', { kind: 'variable', key: 'health', value }, 'write-health');
+  return toolCall('write', { path: 'custom.health', value }, 'write-health');
 }
 
 const show = toolCall('show_text', { key: 'scene' });
@@ -67,7 +67,7 @@ function toolResult(messages: MainlineMessage[], id: string) {
 }
 
 function updateProfile(fields: PlayerInitialProfile) {
-  return toolCall('memory_update', { changes: [{ target: 'person', id: 'player', fields }] });
+  return toolCall('write', { path: 'player', fields });
 }
 
 test('主角基本字段存入档案后才可结束，已填写的值和零健康度计入', async (t) => {
@@ -82,13 +82,13 @@ test('主角基本字段存入档案后才可结束，已填写的值和零健�
         assert.match(messages.at(-1)?.content ?? '', /尚缺 .*lifespan.*heightCm.*status/);
         return calls(updateProfile({ lifespan: 80, heightCm: 178, status: null }));
       case 2:
-        assert.equal(toolResult(messages, 'memory_update').ok, true);
+        assert.equal(toolResult(messages, 'write').ok, true);
         return done;
       case 3:
         assert.match(messages.at(-1)?.content ?? '', /尚缺 角色状态（status）。/);
         return calls(updateProfile({ status: '初登皇位' }));
       default:
-        assert.equal(toolResult(messages, 'memory_update').ok, true);
+        assert.equal(toolResult(messages, 'write').ok, true);
         return done;
     }
   });
@@ -96,7 +96,7 @@ test('主角基本字段存入档案后才可结束，已填写的值和零健�
   assert.equal(phase, 5);
   game.reload();
   assert.equal(game.session.canRetry, false);
-  assert.deepEqual(game.save.session.store.memory?.people[0], {
+  assert.deepEqual(game.save.session.store.variables?.people[0], {
     id: 'player', name: settings.userName, kind: 'player', age: 23, health: 0,
     lifespan: 80, heightCm: 178, status: '初登皇位',
   });
@@ -148,7 +148,8 @@ test('补齐期间遇到工具或上下文上限时仍可继续同一回合', as
   phase = 0;
   assert.equal(await game.run(undefined, async (messages) => {
     if (phase++ === 0) {
-      assert.match(messages.at(-1)?.content ?? '', /入宫/);
+      assert.equal(messages[0].content, '入宫');
+      assert.equal(game.session.snapshot().store.variables?.turn, 1);
       return calls(updateProfile(initialProfile));
     }
     return done;
@@ -237,7 +238,8 @@ test('软重试旧正文在原编号替换内容和统计，并标记旧摘要�
       assert.ok(reference.content.includes('"textNumber":1'));
       assert.ok(reference.content.includes('赴宴'));
       assert.ok(reference.content.includes('宴席开了。'));
-      assert.match(messages.at(-1)?.content ?? '', /加一句钟声/);
+      assert.ok(messages.some(({ content }) => content?.includes('加一句钟声')));
+      assert.match(messages.at(-1)?.content ?? '', /^本轮人物记忆/);
       return { ...calls(draft('钟响，宴席开了。'), show), metrics };
     }
     assert.equal(toolResult(messages, show.id).textNumber, 1);
@@ -275,15 +277,15 @@ test('硬重试从保存的检查点恢复草稿、变量、历史和正文，�
   });
   game.reload();
   assert.equal(game.session.canHardRetry, true);
-  assert.deepEqual(game.save.session.store.variables, [['health', '65']]);
+  assert.deepEqual(game.save.session.store.variables.custom, [['health', '65']]);
 
   phase = 0;
   await game.run({ type: 'hard-retry' }, async (messages) => {
     if (phase++ === 0) {
       assert.equal(game.save.transcript.at(-1)?.content, '出城');
-      assert.deepEqual(game.save.session.store, previous.store);
+      assert.deepEqual(game.save.session.store, { ...previous.store, variables: { ...previous.store.variables, turn: 2 } });
       assert.deepEqual(game.save.session.history, previous.history);
-      assert.match(messages.at(-1)?.content ?? '', /出城/);
+      assert.equal(messages[previous.history.flat().length].content, '出城');
       return calls(draft('出了城门。'), health('"受伤"'), show);
     }
     assert.equal(toolResult(messages, 'write-health').code, 'variable_type_mismatch');
@@ -291,44 +293,44 @@ test('硬重试从保存的检查点恢复草稿、变量、历史和正文，�
     return done;
   });
   assert.deepEqual(game.save.transcript.map(({ content }) => content), ['整装', '整装完毕。', '出城', '出了城门。']);
-  assert.deepEqual(game.save.session.store.variables, [['health', '80']]);
+  assert.deepEqual(game.save.session.store.variables.custom, [['health', '80']]);
 });
 
 test('人物记忆更新以工具结果追加，恢复回合时沿用原表，硬重试恢复人物和关系', async (t) => {
   const game = startGame(t);
-  const update = (...changes: object[]) => toolCall('memory_update', { changes });
-  const person = (fields: object) => ({ target: 'person', id: 'shen', fields });
-  const relation = (notes: string) => ({ target: 'relationship', id: 'trust', fields: { notes } });
-  const read = toolCall('memory_read', { target: 'person', id: 'shen' });
+  const update = (...changes: object[]) => toolCall('write', { changes });
+  const person = (fields: object) => ({ path: 'characters.shen', fields });
+  const relation = (notes: string) => ({ path: 'relationships.trust', fields: { notes } });
+  const read = toolCall('read', { path: 'characters.shen' });
   let phase = 0;
   await game.run('进殿', async () => phase++ === 0 ? calls(update(
     person({ kind: 'male_npc', name: '沈卿', health: 80 }),
-    { target: 'relationship', id: 'trust', fields: { kind: 'attitude', fromId: 'shen', toId: 'player', notes: '尊敬' } },
+    { path: 'relationships.trust', fields: { kind: 'attitude', fromId: 'shen', toId: 'player', notes: '尊敬' } },
   )) : done);
-  const previous = game.save.session.store.memory;
+  const previous = game.save.session.store.variables;
   assert.ok(previous);
   const olderHistory = game.save.session.history.flat();
   let opening: MainlineMessage[] = [];
   let interrupted: MainlineMessage[] = [];
 
   phase = 0;
-  await assert.rejects(game.run('传沈卿', async (messages) => {
+  await assert.rejects(game.run('让他进来', async (messages) => {
     if (phase++ === 0) {
       opening = messages;
       assert.deepEqual(messages.slice(0, olderHistory.length), olderHistory);
-      assert.match(messages.at(-2)?.content ?? '', /本轮人物记忆.*沈卿",null,80.*尊敬/);
-      assert.match(messages.at(-1)?.content ?? '', /传沈卿/);
+      assert.equal(messages[olderHistory.length].content, '让他进来');
+      assert.match(messages.at(-1)?.content ?? '', /^本轮人物记忆.*沈卿",null,80.*尊敬/);
       return calls(update(person({ health: 65 }), relation('担忧')));
     }
     assert.deepEqual(messages.slice(0, opening.length), opening);
-    assert.equal(toolResult(messages, 'memory_update').ok, true);
+    assert.equal(toolResult(messages, 'write').ok, true);
     interrupted = messages;
     throw new Error('模拟断线');
   }), /模拟断线/);
 
   game.reload();
-  assert.equal(game.save.session.store.memory?.people[1].health, 65);
-  assert.equal(game.save.session.store.memory?.relationships[0].notes, '担忧');
+  assert.equal(game.save.session.store.variables?.people[1].health, 65);
+  assert.equal(game.save.session.store.variables?.relationships[0].notes, '担忧');
   phase = 0;
   await game.run(undefined, async (messages) => {
     if (phase++ === 0) {
@@ -341,18 +343,62 @@ test('人物记忆更新以工具结果追加，恢复回合时沿用原表，�
 
   await game.run({ type: 'hard-retry' }, async (messages) => {
     assert.deepEqual(messages, opening);
-    assert.deepEqual(game.save.session.store.memory, previous);
+    assert.deepEqual(game.save.session.store.variables, { ...previous, turn: 2 });
     return done;
   });
   game.reload();
-  assert.deepEqual(game.save.session.store.memory, previous);
+  assert.deepEqual(game.save.session.store.variables, { ...previous, turn: 2 });
+});
+
+test('出场标记刷新活跃时间，软重试不唤醒，硬重试回滚归档状态，简表不进入历史', async (t) => {
+  const game = startGame(t);
+  const create = toolCall('memory_update', { changes: [{ target: 'person', id: 'queen', fields: {
+    kind: 'female_npc', name: '沈清', socialIdentity: '皇后', weight: 1,
+  } }] });
+  const publish = toolCall('show_text', { key: 'scene', participantIds: ['queen'] });
+  let phase = 0;
+  await game.run('设宴', async () => phase++ === 0 ? calls(create, draft('皇后入席。'), publish) : done);
+  for (let turn = 2; turn <= 4; turn++) {
+    const history = game.save.session.history.flat();
+    await game.run('继续', async (messages) => {
+      assert.deepEqual(messages.slice(0, history.length), history);
+      assert.match(messages.at(-1)?.content ?? '', /^本轮人物记忆.*沈清/);
+      assert.equal(messages.filter(({ content }) => content?.startsWith('本轮人物记忆')).length, 1);
+      return done;
+    });
+  }
+  await game.run('歇息', async (messages) => {
+    assert.doesNotMatch(messages.at(-1)?.content ?? '', /沈清/);
+    return done;
+  });
+  game.reload();
+  const archived = game.save.session.store.variables;
+  assert.equal(archived?.turn, 5);
+  phase = 0;
+  await game.run({ type: 'soft-retry', textIndex: 1, requirements: '' }, async () =>
+    phase++ === 0 ? calls(toolCall('memory_read', { target: 'person', id: 'queen' }), publish) : done);
+  assert.deepEqual(game.save.session.store.variables, archived);
+  phase = 0;
+  await game.run('请她回来', async (messages) => {
+    if (phase++ === 0) return calls(draft('她回来了。'), publish);
+    assert.equal(toolResult(messages, publish.id).ok, true);
+    return done;
+  });
+  game.reload();
+  assert.equal(game.save.session.store.variables?.turn, 6);
+  assert.deepEqual(game.save.session.store.variables?.people[1], { ...archived?.people[1], lastActiveTurn: 6 });
+  await game.run({ type: 'hard-retry' }, async (messages) => {
+    assert.doesNotMatch(messages.at(-1)?.content ?? '', /沈清/);
+    assert.deepEqual(game.save.session.store.variables, { ...archived, turn: 6 });
+    return done;
+  });
 });
 
 test('软重试可以读人物档案，但拒绝更改人物和关系', async (t) => {
   const game = startGame(t);
   let phase = 0;
   await game.run('入宫', async () => phase++ === 0 ? calls(draft('宫门开了。'), show) : done);
-  const memory = game.save.session.store.memory;
+  const memory = game.save.session.store.variables;
   const update = toolCall('memory_update', { changes: [{ target: 'person', id: 'player', fields: { health: 20 } }] });
   const read = toolCall('memory_read', { target: 'person', id: 'player' });
   phase = 0;
@@ -363,7 +409,7 @@ test('软重试可以读人物档案，但拒绝更改人物和关系', async (t
     return done;
   });
   game.reload();
-  assert.deepEqual(game.save.session.store.memory, memory);
+  assert.deepEqual(game.save.session.store.variables, memory);
   assert.equal(game.save.transcript[1].content, '宫门终于开启。');
 });
 

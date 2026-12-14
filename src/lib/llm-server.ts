@@ -245,6 +245,7 @@ async function requestMainlineCompletion(
     throw new ServiceError('主线回复被模型服务拦截。');
   }
   const message = isRecord(choice) ? choice.message : undefined;
+  if (isRecord(message) && message.refusal) throw new ServiceError('模型服务拒绝了本次请求，未生成主线内容。');
   const reply = parseMainlineReply(message);
   if (!reply || (isRecord(choice) && choice.finish_reason === 'tool_calls' && !reply.tool_calls?.length)) {
     throw new ServiceError('服务未返回有效的主线响应，请确认模型支持工具调用。');
@@ -264,7 +265,7 @@ async function requestMainlineCompletion(
 export async function testMainline(config: LlmConfig, signal: AbortSignal) {
   const { reply } = await requestMainlineCompletion(config, [{
     role: 'user',
-    content: '请调用 write，把变量 connection_test 写为 JSON true，无需显示正文。',
+    content: '请调用 write，传 path="custom.connection_test" 和 value="true"，无需显示正文。',
   }], '这是工具调用连接测试。执行用户要求的工具调用。', signal);
   if (!reply.tool_calls?.some((call) => call.function.name === 'write')) {
     throw new ServiceError('模型已响应，但没有返回测试需要的工具调用。');

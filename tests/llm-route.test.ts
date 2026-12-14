@@ -12,6 +12,10 @@ test('主线代理依次兼容两种流式请求和 JSON 回退，并带回正�
     for await (const chunk of request) chunks.push(chunk);
     const body = JSON.parse(Buffer.concat(chunks).toString('utf8'));
     requests.push({ path: request.url, body });
+    if (body.model === 'refused') {
+      response.end(JSON.stringify({ choices: [{ message: { role: 'assistant', content: null, refusal: 'refused' } }] }));
+      return;
+    }
     if (body.stream) {
       response.writeHead(400).end();
       return;
@@ -64,7 +68,22 @@ test('主线代理依次兼容两种流式请求和 JSON 回退，并带回正�
   assert.deepEqual(json.messages.slice(1), messages);
   assert.ok(Array.isArray(json.tools));
   const toolNames = json.tools.map(({ function: definition }) => definition.name);
-  for (const name of ['show_text', 'memory_search', 'memory_read', 'memory_update']) {
-    assert.ok(toolNames.includes(name));
-  }
+  assert.deepEqual(toolNames, ['search', 'read', 'write', 'delete', 'show_text']);
+  assert.match(json.messages[0].content, /<sfw>/);
+  assert.doesNotMatch(JSON.stringify(json.tools), /cupSize/);
+  const adultResponse = await POST(new Request('http://localhost/api/llm', {
+    method: 'POST', headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ action: 'mainline', config: { baseUrl, model: 'test-model' }, messages, settings: { ...settings, nsfw: true } }),
+  }));
+  assert.equal(adultResponse.status, 200);
+  const adult = requests.at(-1)!.body;
+  assert.match(JSON.stringify(adult.messages), /<nsfw>/);
+  assert.doesNotMatch(JSON.stringify(adult.messages), /<sfw>/);
+  assert.match(JSON.stringify(adult.tools), /cupSize/);
+  const refused = await POST(new Request('http://localhost/api/llm', {
+    method: 'POST', headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ action: 'mainline', config: { baseUrl, model: 'refused' }, messages, settings }),
+  }));
+  assert.equal(refused.status, 502);
+  assert.match(await refused.text(), /模型服务拒绝/);
 });

@@ -1,5 +1,5 @@
 import { useId, useLayoutEffect, useMemo, useRef, useState } from 'react';
-import type { MainlineMemoryState } from '../../lib/mainline-memory';
+import { npcActivity, type MainlineMemoryState } from '../../lib/mainline-memory';
 import { layoutRelationshipGraph, personNodeHeight, personNodeWidth } from '../../lib/relationship-graph';
 import { Icon } from '../ui-icon';
 import styles from './relationship-map.module.css';
@@ -53,6 +53,7 @@ export function RelationshipMap({ memory }: { memory: MainlineMemoryState }) {
 }
 
 function RelationshipMapContents({ memory }: { memory: MainlineMemoryState }) {
+  const arrowId = useId();
   const player = memory.people.find(({ kind }) => kind === 'player')!;
   const [centerId, setCenterId] = useState(player.id);
   const [selectedId, setSelectedId] = useState(player.id);
@@ -70,6 +71,7 @@ function RelationshipMapContents({ memory }: { memory: MainlineMemoryState }) {
   }, [people]);
   const center = people.get(centerId) ?? player;
   const selected = people.get(selectedId) ?? center;
+  const activity = selected.kind === 'player' ? undefined : npcActivity(selected, memory.turn);
   const graph = useMemo(() => layoutRelationshipGraph(memory, center.id), [memory, center.id]);
   const { width, height } = graph;
   const relationships = memory.relationships.filter(({ fromId, toId }) => fromId === selected.id || toId === selected.id);
@@ -81,6 +83,10 @@ function RelationshipMapContents({ memory }: { memory: MainlineMemoryState }) {
 
   useLayoutEffect(() => {
     if (profile.current) profile.current.scrollTop = 0;
+  }, [selected.id]);
+
+  const selectedNode = graph.nodes.find(({ id }) => id === selected.id);
+  useLayoutEffect(() => {
     const area = viewport.current;
     const node = area?.querySelector<HTMLElement>('[aria-pressed="true"]');
     if (!area || !node) return;
@@ -89,7 +95,7 @@ function RelationshipMapContents({ memory }: { memory: MainlineMemoryState }) {
     const left = Math.min(0, selectedBounds.left - bounds.left) + Math.max(0, selectedBounds.right - bounds.left - area.clientWidth);
     const top = Math.min(0, selectedBounds.top - bounds.top) + Math.max(0, selectedBounds.bottom - bounds.top - area.clientHeight);
     if (left || top) area.scrollBy(left, top);
-  }, [selected.id, center.id, width, height]);
+  }, [selected.id, center.id, width, height, selectedNode?.x, selectedNode?.y]);
 
   function centerOn(id: string) {
     viewport.current?.focus({ preventScroll: true });
@@ -99,7 +105,7 @@ function RelationshipMapContents({ memory }: { memory: MainlineMemoryState }) {
 
   function selectPerson(id: string) {
     setSelectedId(id);
-    if (id !== center.id && !graph.neighbors.has(id)) setCenterId(id);
+
   }
 
   function displayName(person: Person) {
@@ -112,7 +118,9 @@ function RelationshipMapContents({ memory }: { memory: MainlineMemoryState }) {
         <label className={styles.picker}>
           <span>查看人物</span>
           <select value={selected.id} onChange={(event) => selectPerson(event.currentTarget.value)}>
-            {memory.people.map((person) => <option key={person.id} value={person.id}>{displayName(person)}</option>)}
+            {memory.people.map((person) => <option key={person.id} value={person.id}>
+              {displayName(person)}{person.kind !== 'player' && npcActivity(person, memory.turn).archived ? '（已归档）' : ''}
+            </option>)}
           </select>
         </label>
         <button
@@ -125,8 +133,9 @@ function RelationshipMapContents({ memory }: { memory: MainlineMemoryState }) {
         </button>
       </div>
       <div className={styles.content}>
-        <section className={styles.graph} aria-label={`${center.name}的人际关系图`}>
+        <section className={styles.graph} aria-label={`${center.name}为中心的全体人物关系图`}>
           <div className={styles.legend} aria-label="关系类别">
+            <span aria-live="polite">{graph.nodes.length} 人 · {graph.edges.length} 条关系</span>
             {Object.entries(relationshipKinds).map(([kind, { label, directed }]) => (
               <span key={kind} className={styles.legendItem}>
                 <i className={styles.legendLine} data-kind={kind} data-direction={directed ? 'out' : undefined} aria-hidden="true" />
@@ -137,23 +146,26 @@ function RelationshipMapContents({ memory }: { memory: MainlineMemoryState }) {
           <div ref={viewport} className={styles.viewport} tabIndex={0} role="region" aria-label="人物节点，可滚动查看">
             <div className={styles.plot} style={{ width, height }}>
               <div className={styles.origin}>
-                {graph.edges.map(({ relationship, otherId, x, y, angle, length }) => (
-                  <i
-                    key={relationship.id}
-                    aria-hidden="true"
-                    className={styles.edge}
-                    data-kind={relationship.kind}
-                    data-direction={relationshipKinds[relationship.kind].directed
-                      ? relationship.fromId === center.id ? 'out' : 'in' : undefined}
-                    data-dimmed={selected.id !== center.id && selected.id !== otherId}
-                    style={{ left: x, top: y, width: length, rotate: `${angle}rad` }}
-                  />
-                ))}
+                <svg className={styles.links} width={width} height={height} viewBox={`${-width / 2} ${-height / 2} ${width} ${height}`} aria-hidden="true">
+                  <defs>
+                    {(['role', 'attitude'] as const).map((kind) => (
+                      <marker key={kind} id={arrowId + kind} markerWidth="8" markerHeight="8" refX="8" refY="4" orient="auto" markerUnits="userSpaceOnUse">
+                        <path className={styles.arrow} data-kind={kind} d="M0 0 L8 4 L0 8 Z" />
+                      </marker>
+                    ))}
+                  </defs>
+                  {graph.edges.map(({ relationship: link, path }) => (
+                    <path key={link.id} className={styles.edge} data-kind={link.kind} d={path}
+                      data-dimmed={selected.id !== center.id && selected.id !== link.fromId && selected.id !== link.toId}
+                      markerEnd={relationshipKinds[link.kind].directed ? `url(#${arrowId + link.kind})` : undefined} />
+                  ))}
+                </svg>
                 {graph.nodes.map(({ id, x, y }) => {
                   const person = people.get(id)!;
                   const links = graph.neighbors.get(id) ?? [];
                   const link = links[0];
-                  const subtitle = id === center.id ? '当前中心' : links.length > 1 ? `${links.length} 条关系`
+                  const subtitle = id === center.id ? '当前中心' : !links.length
+                    ? (graph.adjacency.get(id)?.size ? '其他关系' : '未连线') : links.length > 1 ? `${links.length} 条关系`
                     : link.label ?? relationshipKinds[link.kind].label;
                   return (
                     <button
@@ -172,7 +184,7 @@ function RelationshipMapContents({ memory }: { memory: MainlineMemoryState }) {
                     </button>
                   );
                 })}
-                {!graph.edges.length && <p className={styles.emptyGraph}>还没有记录与此人物相关的关系。</p>}
+                {graph.nodes.length === 1 && <p className={styles.emptyGraph}>尚未建立其他人物档案。</p>}
               </div>
             </div>
           </div>
@@ -187,6 +199,11 @@ function RelationshipMapContents({ memory }: { memory: MainlineMemoryState }) {
               <button type="button" className={styles.control} onClick={() => centerOn(selected.id)}>设为中心</button>
             )}
           </div>
+          {activity && (
+            <p className={styles.empty}>
+              {activity.archived ? '已归档' : '活跃'} · 权重 {activity.weight} · {activity.idleTurns} 轮未活跃 / 保留 {activity.retention} 轮
+            </p>
+          )}
           <PersonFields person={selected} />
           <h4>人际关系 <span>{relationships.length}</span></h4>
           {relationships.length ? (
@@ -206,7 +223,7 @@ function RelationshipMapContents({ memory }: { memory: MainlineMemoryState }) {
                 );
               })}
             </ul>
-          ) : <p className={styles.empty}>暂无关系记录。</p>}
+          ) : <p className={styles.empty}>尚未登记关系。仅填写身份或在剧情中相遇不会自动连线。</p>}
         </section>
       </div>
     </>

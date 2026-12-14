@@ -1,6 +1,7 @@
 import { parseMainlineSummary, type MainlineTranscriptEntry } from './mainline-context';
 import { isRecord } from './mainline-protocol';
-import { adultCharacterAge, createMainlineMemory, isMainlineMemoryState, type PlayerInitialProfile } from './mainline-memory';
+import { loadVariables } from './mainline-variables';
+import { adultCharacterAge, createMainlineMemory, type PlayerInitialProfile } from './mainline-memory';
 import type { MainlineSessionState } from './mainline-session';
 import { maxNameLength, parseMainlineSettings, type MainlineSettings } from './mainline-settings';
 
@@ -21,12 +22,15 @@ export function chatHref(id: string, path = '/chat') {
   return `${path}?save=${encodeURIComponent(id)}`;
 }
 
-function validTurnState(state: MainlineSessionState, transcriptLength: number, settings: MainlineSettings) {
-  return Array.isArray(state?.history) && Array.isArray(state.store?.drafts) && Array.isArray(state.store?.variables) &&
-    (state.store.memory === undefined || isMainlineMemoryState(state.store.memory, settings)) &&
+function normalizeTurnState(state: MainlineSessionState, transcriptLength: number, settings: MainlineSettings) {
+  if (!Array.isArray(state?.history) || !Array.isArray(state.store?.drafts)) return false;
+  const variables = loadVariables(settings, state.store.variables, 'memory' in state.store ? state.store.memory : undefined);
+  if (!variables) return false;
+  state.store = { drafts: state.store.drafts, variables };
+  return (
     (state.summary === undefined || Boolean(parseMainlineSummary(state.summary))) &&
     (state.summaryEnd === undefined || (Number.isSafeInteger(state.summaryEnd) &&
-      state.summaryEnd >= 0 && state.summaryEnd <= transcriptLength));
+      state.summaryEnd >= 0 && state.summaryEnd <= transcriptLength)));
 }
 
 function parseSaveName(value: unknown) {
@@ -44,7 +48,7 @@ function readSave(id: string): MainlineSave | undefined {
     const save = JSON.parse(stored) as MainlineSave;
     const settings = parseMainlineSettings(save.settings);
     if (!settings || save.id !== id || !Number.isSafeInteger(save.revision) || !Number.isFinite(save.updatedAt) ||
-        !Array.isArray(save.transcript) || !validTurnState(save.session, save.transcript.length, settings)) return;
+        !Array.isArray(save.transcript) || !normalizeTurnState(save.session, save.transcript.length, settings)) return;
 
     const beforeTurn = save.session.beforeTurn;
     if (beforeTurn !== undefined) {
@@ -52,7 +56,7 @@ function readSave(id: string): MainlineSave | undefined {
       const reference = beforeTurn?.start?.reference;
       if (lastInput < 0 || beforeTurn?.transcriptIndex !== lastInput ||
           typeof beforeTurn.start?.input !== 'string' || beforeTurn.start.input !== save.transcript[lastInput].content ||
-          !validTurnState(beforeTurn.state, lastInput, settings) ||
+          !normalizeTurnState(beforeTurn.state, lastInput, settings) ||
           (reference !== undefined && (!reference || !Number.isSafeInteger(reference.textNumber) ||
             reference.textNumber < 1 || typeof reference.content !== 'string'))) {
         delete save.session.beforeTurn;
@@ -93,7 +97,7 @@ export function createMainlineSave(settings: MainlineSettings, profile: PlayerIn
     revision: 0,
     updatedAt: Date.now(),
     settings,
-    session: { store: { drafts: [], variables: [], memory }, history: [] },
+    session: { store: { drafts: [], variables: { ...memory, custom: [] } }, history: [] },
     transcript: [],
   };
   localStorage.setItem(prefix + id, JSON.stringify(save));

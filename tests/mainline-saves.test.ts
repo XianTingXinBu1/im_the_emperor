@@ -26,7 +26,7 @@ test('开局状态随存档保存，并在首轮作为当前主角档案提供�
   const save = createMainlineSave({ ...settings, nsfw: true }, profile);
   const loaded = loadMainlineSave(save.id);
   assert.equal(loaded.settings.nsfw, true);
-  assert.deepEqual(loaded.session.store.memory?.people[0], {
+  assert.deepEqual(loaded.session.store.variables?.people[0], {
     ...profile, id: 'player', kind: 'player', name: settings.userName,
   });
 
@@ -89,8 +89,8 @@ test('旧存档和旧检查点可以从存档姓名初始化主角记忆', async
   } }));
   const loaded = loadMainlineSave(save.id);
   const session = new MainlineSession(loaded.settings, loaded.session);
-  const expected = { version: 1, people: [{ id: 'player', kind: 'player', name: settings.userName }], relationships: [] };
-  assert.deepEqual(session.snapshot().store.memory, expected);
+  const expected = { custom: legacy.store.variables, version: 1, turn: 0, people: [{ id: 'player', kind: 'player', name: settings.userName }], relationships: [] };
+  assert.deepEqual(session.snapshot().store.variables, expected);
   assert.equal(session.canHardRetry, true);
   let requestedProfile = false;
   await session.run({ type: 'hard-retry' }, {
@@ -99,7 +99,7 @@ test('旧存档和旧检查点可以从存档姓名初始化主角记忆', async
     summarize: async () => assert.fail('本轮不应压缩上下文'),
     reply: async (messages) => {
       if (requestedProfile) return { reply: { role: 'assistant', content: null } };
-      assert.deepEqual(session.snapshot().store.memory, expected);
+      assert.deepEqual(session.snapshot().store.variables, { ...expected, turn: 1 });
       assert.match(messages.at(-2)?.content ?? '', /主角档案尚缺/);
       requestedProfile = true;
       const update = toolCall('memory_update', { changes: [{ target: 'person', id: 'player', fields: initialProfile }] });
@@ -107,8 +107,8 @@ test('旧存档和旧检查点可以从存档姓名初始化主角记忆', async
     },
   }, () => {}, new AbortController().signal);
   assert.equal(session.canRetry, false);
-  assert.deepEqual(session.snapshot().store.memory?.people[0], { ...expected.people[0], ...initialProfile });
-  assert.deepEqual(session.snapshot().store.variables, legacy.store.variables);
+  assert.deepEqual(session.snapshot().store.variables?.people[0], { ...expected.people[0], ...initialProfile });
+  assert.deepEqual(session.snapshot().store.variables.custom, legacy.store.variables);
 });
 
 test('损坏的回合检查点不会阻止读取原存档', (t) => {
